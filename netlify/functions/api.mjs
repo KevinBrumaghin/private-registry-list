@@ -166,6 +166,8 @@ function sanitizeStateInput(body) {
     seenIds.add(id);
     const image = cleanUrl(it && it.image);
     if (image === null) return null;
+    const buyUrl = cleanUrl(it && it.buyUrl);
+    if (buyUrl === null) return null;
     const price = it.price === null || it.price === "" || it.price === undefined
       ? null
       : Number(it.price);
@@ -176,10 +178,12 @@ function sanitizeStateInput(body) {
       store: STORES.includes(it.store) ? it.store : "other",
       category: String(it.category || "General").slice(0, 60),
       categoryManual: Boolean(it.categoryManual),
+      nameManual: Boolean(it.nameManual),
       priority: ["high", "medium", "low"].includes(it.priority) ? it.priority : "medium",
       qtyNeeded: Math.min(99, Math.max(1, Math.floor(Number(it.qtyNeeded) || 1))),
       price,
       url,
+      buyUrl,
       image,
       note: String(it.note || "").slice(0, 240),
       source: it.source === "imported" ? "imported" : "manual",

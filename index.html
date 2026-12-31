@@ -112,7 +112,7 @@
     <button class="modal-close" id="buyClose" type="button" aria-label="Close">×</button>
     <p class="eyebrow" id="buyStore"></p>
     <h2 id="buyTitle"></h2>
-    <p class="buy-reminder">Before you check out: please come back to this page after buying, <strong>mark this item as purchased</strong>, and <strong>leave your name</strong> below so we know who to thank and nobody buys a duplicate.</p>
+    <p class="buy-reminder" id="buyReminder">Please buy through our registry: open the registry below, find this item there, and <strong>add it to your cart from the registry page</strong> so the purchase counts toward our registry. Then come back to this page, <strong>mark this item as purchased</strong>, and <strong>leave your name</strong> below so we know who to thank and nobody buys a duplicate.</p>
     <label>Your name (required)
       <input id="buyName" type="text" maxlength="80" placeholder="e.g. Aunt Sarah" autocomplete="name">
     </label>
@@ -121,9 +121,10 @@
     </label>
     <p id="buyError" class="form-error" hidden></p>
     <div class="modal-actions">
-      <a id="buyOpenLink" class="btn btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Open item</a>
+      <a id="buyOpenLink" class="btn btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Buy through our registry</a>
       <button id="buyMarkBtn" class="btn btn-primary" type="button">Mark purchased</button>
     </div>
+    <p class="buy-view-product"><a id="buyViewProduct" href="#" target="_blank" rel="noopener noreferrer" hidden>View product details</a></p>
     <p id="buyNoLink" class="buy-nolink" hidden>The store link for this item hasn't been added yet. You can still mark it purchased here if you've bought it another way.</p>
   </div>
 </div>

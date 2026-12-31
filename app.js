@@ -459,9 +459,19 @@ function openBuy(itemId) {
   buyItemId = itemId;
   const storeName = STORE_NAMES[item.store] || "the store";
   const registry = registryFor(item.store);
-  const link = safeUrl(item.url) || (registry ? safeUrl(registry.url) : "");
+  const registryUrl = registry ? safeUrl(registry.url) : "";
+  const productUrl = safeUrl(item.buyUrl) || safeUrl(item.url);
+  // Registry credit requires adding to cart FROM the registry page, so
+  // the primary buy link is the registry itself whenever we have it —
+  // never a bare product page. The product link stays as a secondary
+  // "view details" link. Without a saved registry link, fall back to a
+  // captured registry-context item link, then the product page.
+  const link = registryUrl || productUrl;
   $("buyStore").textContent = storeName + (item.category ? " · " + item.category : "");
   $("buyTitle").textContent = item.name;
+  $("buyReminder").innerHTML = registryUrl
+    ? `Please buy through our ${esc(storeName)} registry: open the registry below, find <strong>${esc(item.name)}</strong> there, and <strong>add it to your cart from the registry page</strong> so the purchase counts toward our registry. Then come back to this page, <strong>mark this item as purchased</strong>, and <strong>leave your name</strong> below so we know who to thank and nobody buys a duplicate.`
+    : `Before you check out: please come back to this page after buying, <strong>mark this item as purchased</strong>, and <strong>leave your name</strong> below so we know who to thank and nobody buys a duplicate.`;
   $("buyName").value = "";
   $("buyError").hidden = true;
   const left = remaining(item);
@@ -470,12 +480,22 @@ function openBuy(itemId) {
   const openLink = $("buyOpenLink");
   if (link) {
     openLink.href = link;
-    openLink.textContent = "Open item at " + storeName;
+    openLink.textContent = registryUrl
+      ? `Buy through our ${storeName} registry`
+      : "Open item at " + storeName;
     openLink.hidden = false;
     $("buyNoLink").hidden = true;
   } else {
     openLink.hidden = true;
     $("buyNoLink").hidden = false;
+  }
+  const viewProduct = $("buyViewProduct");
+  if (productUrl && productUrl !== link) {
+    viewProduct.href = productUrl;
+    viewProduct.textContent = `View product details at ${storeName}`;
+    viewProduct.hidden = false;
+  } else {
+    viewProduct.hidden = true;
   }
   $("buyModal").hidden = false;
   $("buyName").focus();
@@ -625,8 +645,12 @@ function saveItemFromEditor() {
   };
   if (editingItemId) {
     const item = state.items.find((it) => it.id === editingItemId);
+    // A renamed synced item keeps the admin's title across re-syncs.
+    if (item && name !== item.name) fields.nameManual = true;
+    else if (item) fields.nameManual = Boolean(item.nameManual);
     Object.assign(item, fields);
   } else {
+    fields.nameManual = true;
     state.items.push({
       id: "item-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7),
       purchasedQty: 0,

@@ -191,21 +191,182 @@ const GENERIC_TITLES = new Set([
   "add to registry", "buy now", "see details", "view details", "shop now",
   "home", "cart", "checkout", "wishlist", "gift card", "target", "amazon",
   "walmart", "babylist", "continue", "learn more", "see all", "view all",
+  // Amazon / retailer header, footer, help and account navigation. These
+  // appear in embedded page JSON with a name + link and must never import.
+  "contact customer service", "customer service", "help", "help section",
+  "visit our help section", "new releases", "open all categories menu",
+  "all categories", "shop by department", "returns and orders",
+  "returns orders", "your orders", "orders", "view mail cards",
+  "view gift cards", "gift cards", "works with alexa", "alexa",
+  "account", "your account", "account lists", "your lists", "your registry",
+  "prime", "try prime", "sell", "sell on amazon", "best sellers",
+  "todays deals", "today s deals", "deals", "coupons", "weekly ad",
+  "store locator", "find a store", "track order", "track your order",
+  "pickup", "delivery", "shipping", "free shipping", "customer reviews",
+  "questions answers", "privacy policy", "terms of use", "accessibility",
+  "skip to main content", "skip to content", "menu", "close menu",
+  "back to top", "see more", "show more", "show less", "read more",
+  "departments", "categories", "browse", "explore", "discover",
 ]);
 
+const JUNK_TITLE_PATTERNS = [
+  /^(open|close|view|visit|shop|browse|explore|see|show|find|track|manage|create|sign|log)\b.*\b(menu|help|account|orders?|cards?|categories|department|store|registry|lists?|cart)\b/i,
+  /\b(customer service|help section|returns (&|and) orders|works with alexa|all categories menu)\b/i,
+  /^(help|menu|account|cart|checkout|orders?|deals?|coupons?|gift cards?)$/i,
+];
+
+// True for navigation/help/account labels that are never products.
+export function isJunkTitle(value) {
+  const normalized = normalizeTitle(stripTags(value));
+  if (!normalized) return true;
+  if (GENERIC_TITLES.has(normalized)) return true;
+  return JUNK_TITLE_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
 function cleanTitle(value) {
-  const title = stripTags(value).replace(/\s+/g, " ").trim().slice(0, 160);
+  const title = stripTags(value).replace(/\s+/g, " ").trim().slice(0, 300);
   if (title.length < 3) return "";
   if (!/[a-z]/i.test(title)) return "";
-  if (GENERIC_TITLES.has(title.toLowerCase())) return "";
+  if (isJunkTitle(title)) return "";
   if (/^(add to|sign in|create|manage|find a|search)\b/i.test(title)) return "";
   return title;
 }
 
+// Shorten retailer SEO titles to brand + product + key variant.
+// "Pampers Swaddlers Diapers Size 1, 198 Count - Absorbent ... (Pack of 1)"
+//   -> "Pampers Swaddlers Diapers Size 1"
+export function simplifyTitle(value) {
+  let title = stripTags(value).replace(/\s+/g, " ").trim();
+  title = title.replace(/^(amazon\.com|target\.com|walmart\.com|babylist)\s*[:|-]\s*/i, "");
+  // Bracketed / parenthetical pack counts and marketing asides.
+  title = title.replace(/\[[^\]]*\]/g, " ").replace(/\([^)]*\)/g, " ");
+  // Cut feature-spam segments after a separator, keeping a short
+  // "Brand - Product" lead-in together.
+  const segments = title.split(/\s+(?:[-–—|])\s+|\s+:\s+/).map((s) => s.trim()).filter(Boolean);
+  if (segments.length > 1) {
+    title = segments[0].length >= 12 || !segments[1]
+      ? segments[0]
+      : `${segments[0]} ${segments[1]}`;
+  }
+  // Drop trailing count/pack phrases and long comma feature lists.
+  title = title
+    .replace(/,?\s*\b\d+\s*(count|ct|pack|packs|pieces?|pcs)\b.*$/i, "")
+    .replace(/,?\s*\bpack of \d+\b.*$/i, "")
+    .replace(/,?\s*\bset of \d+\b.*$/i, "");
+  if (title.length > 70 && title.includes(",")) {
+    const beforeComma = title.slice(0, title.indexOf(",")).trim();
+    if (beforeComma.length >= 20) title = beforeComma;
+  }
+  title = title.replace(/\s+/g, " ").replace(/[\s,;:|–—-]+$/g, "").trim();
+  if (title.length > 70) {
+    const cut = title.slice(0, 70);
+    const lastSpace = cut.lastIndexOf(" ");
+    title = (lastSpace >= 30 ? cut.slice(0, lastSpace) : cut)
+      .replace(/[\s,;:|–—-]+$/g, "").trim();
+  }
+  // Never simplify a real title away to nothing.
+  return title.length >= 3 ? title : stripTags(value).slice(0, 70).trim();
+}
+
+// Help/nav/category/search/account URLs are never product pages.
+export function isJunkUrl(value, baseUrl) {
+  const raw = String(value || "").trim();
+  if (!raw) return false;
+  let parsed;
+  try {
+    parsed = new URL(raw, baseUrl || undefined);
+  } catch {
+    return true;
+  }
+  const path = parsed.pathname.toLowerCase();
+  if (/\/(help|gp\/help|contact|customer-service|account|your-account|orders?|returns?|cart|checkout|sign-?in|login|search|s\?|browse|category|categories|departments?|deals?|coupons?|gift-?cards?|alexa|prime|sell|registry|wishlist|lists?)(\/|$)/i.test(path)) {
+    // A registry URL itself is not an item; product paths win below.
+    if (!/\/(dp|gp\/product)\/[a-z0-9]{10}/i.test(path)) return true;
+  }
+  if (/^(javascript|data):/i.test(raw)) return true;
+  return false;
+}
+
+// Store-specific product URL shapes.
+export function isProductUrl(store, value, baseUrl) {
+  const raw = String(value || "").trim();
+  if (!raw || isJunkUrl(raw, baseUrl)) return false;
+  let path = raw;
+  try {
+    path = new URL(raw, baseUrl || undefined).pathname;
+  } catch { /* keep raw */ }
+  switch (store) {
+    case "amazon":
+      return /\/(dp|gp\/product)\/[A-Z0-9]{10}(?:\/|$)/i.test(path);
+    case "target":
+      return /\/p\/.*A-\d+/i.test(path);
+    case "walmart":
+      return /\/ip\/[^/]+/i.test(path);
+    case "babylist":
+      return /\/(gp|items?|products?)\/[^/]+/i.test(path);
+    default:
+      return /\/(dp|gp\/product)\/[A-Z0-9]{10}|\/p\/.*A-\d+|\/ip\/|\/(gp|items?|products?)\//i.test(path);
+  }
+}
+
+
+// A captured href carries registry context if its path/query reference the
+// registry (Amazon ref=br_*, registryId params, baby-reg/gift-registry
+// paths, list ids...). Those hrefs are preserved exactly as buyUrl so a
+// purchase can be credited to the registry; the canonical product URL is
+// kept separately in url for dedupe/display.
+export function hasRegistryContext(value, baseUrl) {
+  const raw = String(value || "").trim();
+  if (!raw) return false;
+  let parsed;
+  try {
+    parsed = new URL(raw, baseUrl || undefined);
+  } catch {
+    return false;
+  }
+  if (/\/(baby-reg|gift-registry|registry|registries|wishlist|hz\/wishlist|list)\//i.test(parsed.pathname)) {
+    return true;
+  }
+  for (const [key, val] of parsed.searchParams.entries()) {
+    if (/registry|reg[_-]?id|list[_-]?id|wishlist|gift/i.test(key)) return true;
+    if (/^ref_?$/i.test(key) && /(^|_)br(_|$)|registry/i.test(val)) return true;
+  }
+  return /[?&]ref_?=br_/i.test(raw);
+}
+
+export function preserveBuyUrl(value, baseUrl) {
+  const raw = String(value || "").trim();
+  if (!raw || !hasRegistryContext(raw, baseUrl)) return "";
+  try {
+    const parsed = new URL(raw, baseUrl || undefined);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+    return parsed.toString(); // exact href, registry params intact
+  } catch {
+    return "";
+  }
+}
+
+function upgradeImageUrl(value) {
+  let image = String(value || "").trim();
+  if (!image) return "";
+  // Amazon CDN size modifiers: ._AC_SL1500_. / ._SX679_. etc. -> a
+  // consistent thumbnail-friendly size.
+  if (/media-amazon\.com|ssl-images-amazon\.com/i.test(image)) {
+    image = image.replace(/\._[A-Za-z0-9_,]+_\./, "._AC_SL500_.");
+  }
+  return image;
+}
+
 function makeImportedItem(store, baseUrl, fields) {
-  const name = cleanTitle(fields.name);
-  if (!name) return null;
+  const rawName = cleanTitle(fields.name);
+  if (!rawName || isJunkTitle(rawName)) return null;
+  if (fields.url && isJunkUrl(fields.url, baseUrl) && !isProductUrl(store, fields.url, baseUrl)) {
+    return null;
+  }
+  const name = simplifyTitle(rawName);
+  if (!name || isJunkTitle(name)) return null;
   const url = normalizeItemUrl(fields.url, baseUrl);
+  const buyUrl = preserveBuyUrl(fields.buyUrl || fields.url, baseUrl);
   let image = "";
   const rawImage = Array.isArray(fields.image) ? fields.image[0] : fields.image;
   const imageValue = rawImage && typeof rawImage === "object"
@@ -214,7 +375,9 @@ function makeImportedItem(store, baseUrl, fields) {
   if (imageValue) {
     try {
       const parsed = new URL(String(imageValue), baseUrl || undefined);
-      if (parsed.protocol === "https:" || parsed.protocol === "http:") image = parsed.toString();
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        image = upgradeImageUrl(parsed.toString());
+      }
     } catch { /* ignore bad image */ }
   }
   return {
@@ -223,10 +386,12 @@ function makeImportedItem(store, baseUrl, fields) {
     store,
     category: categorize(name),
     categoryManual: false,
+    nameManual: false,
     priority: "medium",
     qtyNeeded: parseQty(fields.qtyNeeded),
     price: parsePrice(fields.price),
     url,
+    buyUrl,
     image,
     note: "",
     source: "imported",
@@ -244,13 +409,12 @@ function firstString(obj, keys) {
   return "";
 }
 
-function productFromObject(obj) {
+function productFromObject(obj, store) {
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
   const name = firstString(obj, [
     "name", "title", "productName", "itemName", "productTitle", "displayName",
-    "description", // some feeds put the product name here; cleanTitle filters junk
   ]);
-  if (!cleanTitle(name)) return null;
+  if (!cleanTitle(name) || isJunkTitle(name)) return null;
 
   const offers = Array.isArray(obj.offers) ? obj.offers[0] : obj.offers;
   let price = parsePrice(
@@ -265,37 +429,64 @@ function productFromObject(obj) {
   }
 
   const url = firstString(obj, [
-    "url", "productUrl", "itemUrl", "link", "href", "permalink", "buyUrl",
+    "url", "productUrl", "itemUrl", "link", "href", "permalink",
     "canonicalUrl", "pdpUrl",
   ]);
+  const buyUrl = firstString(obj, [
+    "buyUrl", "addToCartUrl", "registryUrl", "registryItemUrl", "giftUrl",
+  ]) || url;
   const image = obj.image ?? obj.imageUrl ?? obj.image_url ?? obj.thumbnail ??
     obj.thumbnailUrl ?? obj.images ?? obj.imageUrls;
   const qtyNeeded = obj.quantityNeeded ?? obj.qtyNeeded ?? obj.desiredQuantity ??
     obj.quantityRequested ?? obj.requestedQuantity ?? obj.needed ??
     obj.quantity ?? obj.qty;
 
-  // A product-like record needs at least one product signal beyond a name,
-  // so navigation/menu JSON doesn't flood the list.
-  const hasSignal = price !== null || Boolean(url) || Boolean(image) ||
-    obj.sku != null || obj.tcin != null || obj.asin != null ||
-    obj.productId != null || obj.itemId != null || obj.upc != null ||
-    String(obj["@type"] || "").toLowerCase() === "product";
+  if (url && isJunkUrl(url) && !isProductUrl(store, url)) return null;
+
+  // A product record needs a real product signal — a name + any link is
+  // exactly what retailer nav/header JSON looks like, and that flooded
+  // Kevin's Amazon sync with help/menu entries. Strictest on Amazon:
+  // an ASIN (in the URL or a field) is required there.
+  const asin = obj.asin ?? obj.ASIN;
+  const hasId = asin != null || obj.tcin != null || obj.sku != null ||
+    obj.productId != null || obj.itemId != null || obj.upc != null;
+  const productUrl = isProductUrl(store, url);
+  const priceAndImage = price !== null && Boolean(image);
+  let hasSignal;
+  if (store === "amazon") {
+    hasSignal = productUrl || asin != null;
+  } else if (store === "target") {
+    hasSignal = productUrl || obj.tcin != null || (hasId && priceAndImage);
+  } else if (store === "walmart") {
+    hasSignal = productUrl || (hasId && (price !== null || Boolean(image))) || priceAndImage;
+  } else {
+    // Babylist items often link out to other retailers.
+    hasSignal = productUrl || priceAndImage || (hasId && (price !== null || Boolean(image))) ||
+      String(obj["@type"] || "").toLowerCase() === "product" && price !== null;
+  }
   if (!hasSignal) return null;
 
-  return { name, price, url, image, qtyNeeded };
+  // Synthesize a canonical product URL from a bare id when needed.
+  let finalUrl = url;
+  if (!finalUrl && store === "amazon" && asin != null) {
+    finalUrl = `https://www.amazon.com/dp/${String(asin).toUpperCase()}`;
+  } else if (!finalUrl && store === "target" && obj.tcin != null) {
+    finalUrl = `https://www.target.com/p/-/A-${obj.tcin}`;
+  }
+  return { name, price, url: finalUrl, buyUrl, image, qtyNeeded };
 }
 
-function walkJson(value, found, budget) {
+function walkJson(value, found, budget, store) {
   if (budget.nodes <= 0 || value == null) return;
   budget.nodes -= 1;
   if (Array.isArray(value)) {
-    for (const entry of value) walkJson(entry, found, budget);
+    for (const entry of value) walkJson(entry, found, budget, store);
     return;
   }
   if (typeof value !== "object") return;
-  const product = productFromObject(value);
+  const product = productFromObject(value, store);
   if (product) found.push(product);
-  for (const entry of Object.values(value)) walkJson(entry, found, budget);
+  for (const entry of Object.values(value)) walkJson(entry, found, budget, store);
 }
 
 function extractScriptJson(html) {
@@ -325,24 +516,55 @@ function extractScriptJson(html) {
 
 /* ---------------- HTML link extraction ---------------- */
 
-const PRODUCT_LINK_PATTERNS = [
-  /\/dp\/[A-Z0-9]{10}/i,          // Amazon
-  /\/gp\/product\/[A-Z0-9]{10}/i, // Amazon
-  /\/p\/[^"'\s]*A-\d+/i,          // Target
-  /\/ip\/[^"'\s]+/i,              // Walmart
-  /\/gp\/[^"'\s]+/i,              // Babylist gift/product pages
-  /\/items?\/[^"'\s]+/i,          // Babylist / generic
-  /\/products?\/[^"'\s]+/i,       // generic
-];
-
-function isProductLink(href) {
-  if (/registry|wishlist|sign-?in|cart|checkout|account|search/i.test(href)) return false;
-  return PRODUCT_LINK_PATTERNS.some((pattern) => pattern.test(href));
+function isProductLink(store, href, baseUrl) {
+  // HTML fallback requires a real product URL for that store — never a
+  // nav/help/category link that merely sits near a price.
+  return isProductUrl(store, href, baseUrl);
 }
 
 function attr(tag, name) {
   const match = tag.match(new RegExp(`${name}\\s*=\\s*["']([^"']*)["']`, "i"));
   return match ? decodeEntities(match[1]) : "";
+}
+
+function imageFromImgTag(tag) {
+  if (!tag) return "";
+  const srcset = attr(tag, "srcset") || attr(tag, "data-srcset");
+  if (srcset) {
+    const candidates = srcset.split(",").map((part) => {
+      const [url, descriptor] = part.trim().split(/\s+/);
+      const width = descriptor && descriptor.endsWith("w") ? parseInt(descriptor, 10) : 0;
+      return { url, width: Number.isFinite(width) ? width : 0 };
+    }).filter((c) => c.url);
+    candidates.sort((a, b) => b.width - a.width);
+    if (candidates[0]) return candidates[0].url;
+  }
+  return attr(tag, "src") || attr(tag, "data-src") || attr(tag, "data-old-hires") || "";
+}
+
+function imageFromChunk(chunk, anchorOffset = 0) {
+  // Amazon: data-a-dynamic-image='{"https://m.media-amazon.com/...":[500,500]}'
+  const dynamic = chunk.match(/data-a-dynamic-image\s*=\s*(?:'([^']+)'|"([^"]+)")/i);
+  if (dynamic) {
+    const raw = decodeEntities(dynamic[1] || dynamic[2] || "");
+    const urls = [...raw.matchAll(/https?:\/\/[^"'\s]+/g)].map((m) => m[0]);
+    const amazonImg = urls.find((u) => /media-amazon\.com|ssl-images-amazon\.com/i.test(u));
+    if (amazonImg) return amazonImg;
+    if (urls[0]) return urls[0];
+  }
+  const cdn = chunk.match(/https?:\/\/m\.media-amazon\.com\/images\/[^\s"'<>]+/i) ||
+    chunk.match(/https?:\/\/images-na\.ssl-images-amazon\.com\/images\/[^\s"'<>]+/i);
+  if (cdn) return decodeEntities(cdn[0]);
+  const imgTags = [...chunk.matchAll(/<img\b[^>]*>/gi)];
+  let best = "";
+  let bestDistance = Infinity;
+  for (const m of imgTags) {
+    const image = imageFromImgTag(m[0]);
+    if (!image || /sprite|logo|icon|transparent|pixel|spacer/i.test(image)) continue;
+    const distance = Math.abs(m.index - anchorOffset);
+    if (distance < bestDistance) { bestDistance = distance; best = image; }
+  }
+  return best;
 }
 
 function extractHtmlLinks(html, store, baseUrl) {
@@ -353,7 +575,7 @@ function extractHtmlLinks(html, store, baseUrl) {
     const attrs = match[1] || "";
     const inner = match[2] || "";
     const href = attr(attrs, "href");
-    if (!href || !isProductLink(href)) continue;
+    if (!href || !isProductLink(store, href, baseUrl)) continue;
 
     const imgTag = (inner.match(/<img\b[^>]*>/i) || [""])[0];
     const title =
@@ -361,20 +583,20 @@ function extractHtmlLinks(html, store, baseUrl) {
       cleanTitle(attr(attrs, "title")) ||
       cleanTitle(imgTag ? attr(imgTag, "alt") : "") ||
       cleanTitle(inner);
-    if (!title) continue;
+    if (!title || isJunkTitle(title)) continue;
 
-    // Look at the markup around the link for a price / image.
-    const start = Math.max(0, match.index - 500);
-    const chunk = html.slice(start, match.index + match[0].length + 900);
+    // Look at the markup around the link for a price / image. Registry
+    // cards put the image before the title link and price after it.
+    const start = Math.max(0, match.index - 2500);
+    const chunk = html.slice(start, match.index + match[0].length + 2500);
     const priceMatch = chunk.match(/\$\s?(\d{1,4}(?:,\d{3})*(?:\.\d{2})?)/);
-    const chunkImg = (chunk.match(/<img\b[^>]*>/i) || [""])[0];
-    const image = (imgTag && (attr(imgTag, "src") || attr(imgTag, "data-src"))) ||
-      (chunkImg && (attr(chunkImg, "src") || attr(chunkImg, "data-src"))) || "";
+    const image = imageFromImgTag(imgTag) || imageFromChunk(chunk, match.index - start);
     const qtyMatch = chunk.match(/(?:need(?:ed)?|qty|quantity|want)\D{0,12}(\d{1,2})\b/i);
 
     found.push({
       name: title,
       url: href,
+      buyUrl: href,
       price: priceMatch ? priceMatch[1].replace(/,/g, "") : null,
       image,
       qtyNeeded: qtyMatch ? Number(qtyMatch[1]) : 1,
@@ -391,7 +613,7 @@ export function parseRegistryHtml(html, store, baseUrl) {
   const raw = [];
 
   for (const blob of extractScriptJson(text)) {
-    walkJson(blob, raw, { nodes: 20000 });
+    walkJson(blob, raw, { nodes: 20000 }, store);
   }
   // HTML links supplement (or replace) whatever JSON gave us.
   raw.push(...extractHtmlLinks(text, store, baseUrl));
@@ -411,6 +633,7 @@ export function parseRegistryHtml(html, store, baseUrl) {
         if (kept.price === null && item.price !== null) kept.price = item.price;
         if (!kept.image && item.image) kept.image = item.image;
         if (!kept.url && item.url) kept.url = item.url;
+        if (!kept.buyUrl && item.buyUrl) kept.buyUrl = item.buyUrl;
         if (item.qtyNeeded > kept.qtyNeeded) kept.qtyNeeded = item.qtyNeeded;
       }
       continue;
@@ -444,6 +667,8 @@ export function mergeImportedItems(state, store, imported) {
     const urlKey = normalizeItemUrl(it.url);
     if (urlKey) byUrl.set(urlKey, it);
     byTitle.set(normalizeTitle(it.name), it);
+    // Old imports carry long SEO titles; new imports are simplified.
+    byTitle.set(normalizeTitle(simplifyTitle(it.name)), it);
   }
   const manualKeys = new Set();
   for (const it of kept) {
@@ -451,6 +676,7 @@ export function mergeImportedItems(state, store, imported) {
     const urlKey = normalizeItemUrl(it.url);
     if (urlKey) manualKeys.add(urlKey);
     manualKeys.add(normalizeTitle(it.name));
+    manualKeys.add(normalizeTitle(simplifyTitle(it.name)));
   }
 
   const matchedIds = new Set();
@@ -473,6 +699,11 @@ export function mergeImportedItems(state, store, imported) {
       nextImported.push({
         ...item,
         id: match.id, // stable id -> purchases carry over untouched
+        // An admin-edited title wins over the synced (simplified) title.
+        name: match.nameManual ? match.name : item.name,
+        nameManual: Boolean(match.nameManual),
+        image: item.image || match.image || "",
+        buyUrl: item.buyUrl || match.buyUrl || "",
         category: match.categoryManual ? match.category : item.category,
         categoryManual: Boolean(match.categoryManual),
         priority: match.priority || item.priority,
@@ -587,6 +818,13 @@ export async function syncRegistries(state, fetchImpl = fetch, now = new Date())
     purchases: state.purchases || [],
   };
   const results = [];
+
+  // Clean up junk imported by older parser versions (nav/help labels).
+  // Purchased junk is kept so its buyer record is never lost.
+  const purchasedIds = new Set((next.purchases || []).map((p) => p.itemId));
+  next.items = next.items.filter(
+    (it) => !(it.source === "imported" && isJunkTitle(it.name) && !purchasedIds.has(it.id))
+  );
 
   for (const registry of next.registries) {
     const store = registry.id;

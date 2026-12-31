@@ -4,10 +4,13 @@ One public gift list that links out to all four registries — **Babylist, Amazo
 Target, and Walmart** — with a private password admin for Kevin & Alexis.
 
 - **Guests** (anyone with the public link) see the list, filter/search it, click
-  **Buy at …** on an item, get a popup reminding them to come back, mark the item
-  purchased, and leave their name, then continue to that item on the store's
-  registry. Guests have **no editing controls**, and buyer names are never sent
-  to guest browsers — they only see how many of each item are still needed.
+  **Buy at …** on an item, and get a popup that sends them to **buy through the
+  store registry** (add to cart from the registry page, so the purchase counts
+  toward the registry's welcome box / completion perks and purchased marking),
+  with a secondary view-product link, then reminds them to come back, mark the
+  item purchased, and leave their name. Guests have **no editing controls**, and
+  buyer names are never sent to guest browsers — they only see how many of each
+  item are still needed.
 - **Admin** (Kevin/Alexis) logs in with a password to edit items, registry links,
   and page text, see who bought what, and remove a purchase if someone marks the
   wrong thing. Pressing **Save changes** publishes the update to the public list
@@ -61,7 +64,10 @@ site never wipes the list.
 3. Re-sync any time you add things to a store registry. Re-syncing replaces
    that store's synced items but always preserves manual items, purchases,
    buyer names, and any category you set by hand. The admin panel shows each
-   store's last synced time and the per-store result.
+   store's last synced time and the per-store result. Synced titles are
+   shortened automatically (retailer SEO stuffing removed), item images
+   are pulled in when the page exposes them, and store navigation/help
+   links are filtered out — they never import as items.
 
 **Honest limits — sync is best-effort per store:**
 - Registries must be **public/shareable**; a private or sign-in-only registry
@@ -81,8 +87,8 @@ site never wipes the list.
   note (size/color/etc.).
 - Direct item links are best: guests land on the exact product. Without one,
   the buy popup links to the store registry instead. Synced items are badged
-  **Synced** in admin view; editing a synced item's category makes it stick
-  across re-syncs, other synced fields refresh from the store.
+  **Synced** in admin view; editing a synced item's name or category makes
+  it stick across re-syncs, other synced fields refresh from the store.
 - Nothing goes public until you press **Save changes**. The header shows
   "Unsaved changes" until you do.
 - Buyer names appear on each item card in admin view only, with a **Remove**
