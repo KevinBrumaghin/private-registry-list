@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kevin &amp; Alexis's Baby Registry</title>
+<meta name="description" content="One list for our baby registries: Babylist, Amazon, Target, and Walmart.">
+<meta name="robots" content="noindex, nofollow">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap">
+    <div class="header-top">
+      <p class="eyebrow">Baby registry</p>
+      <button id="adminBtn" class="btn btn-ghost btn-small" type="button">Admin</button>
+    </div>
+    <h1 id="siteTitle">Kevin &amp; Alexis's Baby Registry</h1>
+    <p id="siteDates" class="dates"></p>
+    <p id="siteNote" class="note"></p>
+    <p id="localBanner" class="local-banner" hidden>Local preview mode — changes are saved in this browser only. On Netlify, the shared list is used instead.</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section aria-label="Our registries">
+    <h2 class="section-title">Our registries</h2>
+    <div id="registryCards" class="registry-grid"></div>
+  </section>
+
+  <section id="adminPanel" class="admin-panel" hidden aria-label="Admin">
+    <div class="admin-head">
+      <h2>Admin</h2>
+      <span id="saveState" class="save-state"></span>
+      <div class="admin-actions">
+        <button id="addItemBtn" class="btn btn-primary btn-small" type="button">+ Add item</button>
+        <button id="saveBtn" class="btn btn-primary btn-small" type="button">Save changes</button>
+        <button id="logoutBtn" class="btn btn-ghost btn-small" type="button">Log out</button>
+      </div>
+    </div>
+    <p class="admin-hint">Edit registry links, items, and page text below, then press <strong>Save changes</strong>. Guests only ever see the public list — never buyer names or editing controls.</p>
+    <div class="admin-grid">
+      <label>Page title
+        <input id="metaTitle" type="text" maxlength="120">
+      </label>
+      <label>Due date
+        <input id="metaDue" type="date">
+      </label>
+      <label>Shower date
+        <input id="metaShower" type="date">
+      </label>
+      <label class="span-2">Welcome note
+        <textarea id="metaNote" rows="2" maxlength="500"></textarea>
+      </label>
+    </div>
+    <h3>Registry links</h3>
+    <div id="registryEditors" class="admin-grid"></div>
+  </section>
+
+  <section aria-label="Registry items">
+    <div class="list-head">
+      <h2 class="section-title">Gift list</h2>
+      <p id="listSummary" class="summary"></p>
+    </div>
+    <div class="filters">
+      <label class="filter-search">Search
+        <input id="searchInput" type="search" placeholder="Search items…">
+      </label>
+      <label>Store
+        <select id="storeFilter">
+          <option value="">All stores</option>
+          <option value="babylist">Babylist</option>
+          <option value="amazon">Amazon</option>
+          <option value="target">Target</option>
+          <option value="walmart">Walmart</option>
+          <option value="other">Other</option>
+        </select>
+      </label>
+      <label>Category
+        <select id="categoryFilter"><option value="">All categories</option></select>
+      </label>
+      <label>Status
+        <select id="statusFilter">
+          <option value="">All</option>
+          <option value="needed">Still needed</option>
+          <option value="purchased">Purchased</option>
+        </select>
+      </label>
+    </div>
+    <div id="itemGrid" class="item-grid"></div>
+    <p id="emptyState" class="empty" hidden>No items match those filters.</p>
+    <p id="loadError" class="load-error" hidden></p>
+  </section>
+
+  <footer class="site-footer">
+    <p>Thank you for celebrating with us! If you buy a gift, please mark it as purchased here and leave your name so we can thank you — and so nobody doubles up.</p>
+  </footer>
+</main>
+
+<!-- Buy popup -->
+<div id="buyModal" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="buyTitle">
+    <button class="modal-close" id="buyClose" type="button" aria-label="Close">×</button>
+    <p class="eyebrow" id="buyStore"></p>
+    <h2 id="buyTitle"></h2>
+    <p class="buy-reminder">Before you check out: please come back to this page after buying, <strong>mark this item as purchased</strong>, and <strong>leave your name</strong> below so we know who to thank and nobody buys a duplicate.</p>
+    <label>Your name (required)
+      <input id="buyName" type="text" maxlength="80" placeholder="e.g. Aunt Sarah" autocomplete="name">
+    </label>
+    <label>Quantity you're buying
+      <select id="buyQty"></select>
+    </label>
+    <p id="buyError" class="form-error" hidden></p>
+    <div class="modal-actions">
+      <a id="buyOpenLink" class="btn btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Open item</a>
+      <button id="buyMarkBtn" class="btn btn-primary" type="button">Mark purchased</button>
+    </div>
+    <p id="buyNoLink" class="buy-nolink" hidden>The store link for this item hasn't been added yet. You can still mark it purchased here if you've bought it another way.</p>
+  </div>
+</div>
+
+<!-- Admin login -->
+<div id="loginModal" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+    <button class="modal-close" id="loginClose" type="button" aria-label="Close">×</button>
+    <h2 id="loginTitle">Admin login</h2>
+    <label>Admin password
+      <input id="loginPassword" type="password" autocomplete="current-password">
+    </label>
+    <p id="loginError" class="form-error" hidden></p>
+    <div class="modal-actions">
+      <button id="loginBtn" class="btn btn-primary" type="button">Log in</button>
+    </div>
+  </div>
+</div>
+
+<!-- Item editor -->
+<div id="itemModal" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="itemModalTitle">
+    <button class="modal-close" id="itemClose" type="button" aria-label="Close">×</button>
+    <h2 id="itemModalTitle">Add item</h2>
+    <label>Item name
+      <input id="itemName" type="text" maxlength="160">
+    </label>
+    <div class="admin-grid">
+      <label>Store
+        <select id="itemStore">
+          <option value="babylist">Babylist</option>
+          <option value="amazon">Amazon</option>
+          <option value="target">Target</option>
+          <option value="walmart">Walmart</option>
+          <option value="other">Other</option>
+        </select>
+      </label>
+      <label>Category
+        <input id="itemCategory" type="text" maxlength="60" placeholder="e.g. Diapering">
+      </label>
+      <label>Priority
+        <select id="itemPriority">
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+      </label>
+      <label>Quantity needed
+        <input id="itemQty" type="number" min="1" max="99" step="1" value="1">
+      </label>
+      <label>Price (optional, $)
+        <input id="itemPrice" type="number" min="0" step="0.01" placeholder="Leave blank if unknown">
+      </label>
+    </div>
+    <label>Item link on the store / registry
+      <input id="itemUrl" type="url" placeholder="https://…">
+    </label>
+    <label>Note (optional)
+      <input id="itemNote" type="text" maxlength="240" placeholder="Size, color, etc.">
+    </label>
+    <p id="itemError" class="form-error" hidden></p>
+    <div class="modal-actions">
+      <button id="itemSaveBtn" class="btn btn-primary" type="button">Save item</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden role="status"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "name": "private-registry-list",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Kevin & Alexis's baby registry — one public list linking Babylist, Amazon, Target, and Walmart, with a password admin.",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^8.1.0"
+  }
+}
