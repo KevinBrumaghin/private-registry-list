@@ -240,10 +240,12 @@ h1 { color: #5b3d16; text-shadow: 0 1px 0 #fff8e6; }
 /* Two LARGE list tabs */
 .list-tabs {
   display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+  align-items: stretch;
   margin-top: 22px;
 }
 .list-tab {
   appearance: none; cursor: pointer; font-family: inherit;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
   border: 3px solid #d9b96a; border-radius: 20px;
   background: rgba(255,253,246,.88); color: #7d5a22;
   padding: 16px 14px 13px; text-align: center; min-height: 84px;
@@ -277,7 +279,7 @@ h1 { color: #5b3d16; text-shadow: 0 1px 0 #fff8e6; }
 .custom-hero { width: min(190px, 34vw); max-height: 210px; object-fit: contain; flex: none; }
 .subtitle { font-size: 18px; font-weight: 700; color: #7d5a22; margin: 2px 0 6px; }
 .note { white-space: pre-line; }
-.list-tab-image { display: block; width: 54px; height: 54px; object-fit: contain; margin: 0 auto 6px; }
+.list-tab-image { display: block; width: auto; max-width: 88%; height: 86px; object-fit: contain; margin: 0 auto 7px; filter: drop-shadow(0 2px 3px rgba(125,90,34,.35)); }
 .divider-wrap { text-align: center; }
 .custom-divider { max-width: min(720px, 100%); max-height: 190px; object-fit: contain; margin-top: 22px; }
 .custom-footer { max-width: min(260px, 70vw); max-height: 220px; object-fit: contain; display: block; margin: 0 auto 10px; }
@@ -292,5 +294,5 @@ h1 { color: #5b3d16; text-shadow: 0 1px 0 #fff8e6; }
 @media (max-width: 560px) {
   .hero-row { gap: 10px; }
   .custom-hero { width: 104px; max-height: 140px; }
-  .list-tab-image { width: 42px; height: 42px; }
+  .list-tab-image { height: 62px; }
 }

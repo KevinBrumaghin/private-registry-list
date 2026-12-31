@@ -40,7 +40,7 @@ function canonicalCategory(category) {
 }
 const IMAGE_SLOTS = [
   { id: "hero", label: "Header hero (beside the title)", tip: "Square-ish, ~600×600px or bigger" },
-  { id: "tab", label: "Tab accent (in your big tab)", tip: "Small square, ~200×200px" },
+  { id: "tab", label: "Tab image (in your big tab)", tip: "Square-ish, ~400×400px" },
   { id: "divider", label: "Section divider (above the gift list)", tip: "Wide, ~1200×300px" },
   { id: "footer", label: "Footer (bottom of the page)", tip: "Square-ish, ~400×400px" },
 ];
@@ -69,6 +69,13 @@ function imageSrc(list, slot) {
   if (!meta) return "";
   if (meta.dataUrl) return meta.dataUrl; // localhost preview uploads
   return `/api/image/${list.id}/${slot}?v=${meta.version || meta.updatedAt || ""}`;
+}
+// Kevin's Hundred Acre Wood sign is List 1's default tab image until its
+// admin uploads their own; removing an upload brings the sign back.
+// List 2 has no default — its tab shows no image until its admin uploads.
+const DEFAULT_TAB_IMAGE = "assets/hundred-acre-wood-sign.svg";
+function tabImageSrc(list) {
+  return imageSrc(list, "tab") || (list.id === "list1" ? DEFAULT_TAB_IMAGE : "");
 }
 const LOCAL_ADMIN_PASSWORDS = { admin: "list1", admin2: "list2" }; // localhost/file preview ONLY
 
@@ -311,7 +318,7 @@ function renderTabs() {
   el.innerHTML = state.lists.map((list) => `
     <button type="button" class="list-tab${list.id === currentListId ? " active" : ""}"
       data-list-tab="${esc(list.id)}" aria-pressed="${list.id === currentListId}">
-      ${imageSrc(list, "tab") ? `<img class="list-tab-image" src="${esc(imageSrc(list, "tab"))}" alt="">` : ""}
+      ${tabImageSrc(list) ? `<img class="list-tab-image" src="${esc(tabImageSrc(list))}" alt="">` : ""}
       <span class="list-tab-name">${esc(list.name)}</span>
       ${listText(list).tabSubtext ? `<span class="list-tab-sub">${esc(listText(list).tabSubtext)}</span>` : ""}
     </button>`).join("");
@@ -498,19 +505,28 @@ function renderImageEditors() {
   const el = $("imageEditors");
   if (!el) return;
   el.innerHTML = IMAGE_SLOTS.map((slot) => {
-    const src = imageSrc(curList(), slot.id);
+    const custom = imageSrc(curList(), slot.id);
+    const isTab = slot.id === "tab";
+    // Preview shows what's actually on the page: the upload if there is
+    // one, otherwise List 1's default sign on the tab slot.
+    const src = isTab ? tabImageSrc(curList()) : custom;
+    const note = isTab && curList().id === "list1"
+      ? (custom
+        ? "Your uploaded image is showing in your big tab. Remove it to go back to the default Hundred Acre Wood sign."
+        : "Default Hundred Acre Wood sign shown until you upload your own.")
+      : `${slot.tip}. Transparent PNG works best, max 2 MB.`;
     return `<div class="image-editor">
       <div class="image-editor-preview">${src
         ? `<img src="${esc(src)}" alt="">`
         : `<span>No image yet</span>`}</div>
       <div class="image-editor-body">
         <strong>${esc(slot.label)}</strong>
-        <span class="sync-meta">${esc(slot.tip)}. Transparent PNG works best, max 2 MB.</span>
+        <span class="sync-meta">${esc(note)}</span>
         <div class="image-editor-actions">
-          <label class="btn btn-secondary btn-small image-upload-btn">Upload image
+          <label class="btn btn-secondary btn-small image-upload-btn">${custom ? "Replace image" : "Upload image"}
             <input type="file" accept="image/png,image/jpeg,image/webp" data-image-upload="${esc(slot.id)}" hidden>
           </label>
-          ${src ? `<button class="btn btn-ghost btn-small" type="button" data-image-remove="${esc(slot.id)}">Remove</button>` : ""}
+          ${custom ? `<button class="btn btn-ghost btn-small" type="button" data-image-remove="${esc(slot.id)}">Remove</button>` : ""}
         </div>
       </div>
     </div>`;
@@ -572,7 +588,9 @@ async function removeImage(slot) {
     restoreAdminDraft(draft);
     editorsStale = true;
     render();
-    toast("Image removed.");
+    toast(slot === "tab" && adminListId === "list1"
+      ? "Image removed — the default Hundred Acre Wood sign is back on your tab."
+      : "Image removed.");
   } catch (err) {
     toast(err.message);
   }

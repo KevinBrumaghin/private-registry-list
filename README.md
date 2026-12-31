@@ -144,13 +144,17 @@ decorates only their own list/tab.
 
 - **Transparent PNG works best** so the character floats over the woodland
   background. JPG and WebP are also accepted; max **2 MB** per image.
-- Recommended sizes: hero ~600×600px, tab accent ~200×200px, divider
+- Recommended sizes: hero ~600×600px, tab image ~400×400px, divider
   ~1200×300px, footer ~400×400px. Images are contained automatically, so
   they never overflow on phones.
+- **Tab image:** List 1's big tab shows the Hundred Acre Wood sign
+  (`assets/hundred-acre-wood-sign.svg`, supplied by Kevin, white background
+  removed) by default. Uploading a tab image replaces it; removing the
+  upload brings the sign back. List 2's tab has no default image until its
+  admin uploads one.
 - Uploads and removals go live **immediately** (no Save needed) and are
-  stored in Netlify Blobs, not in this repo. Spots with no upload keep the
-  built-in woodland SVG art. No copyrighted artwork ships with this site —
-  every character image is supplied by the list admin.
+  stored in Netlify Blobs, not in this repo. Other spots with no upload keep
+  the built-in woodland SVG art.
 
 ### Edit the gift list
 - **+ Add item** / **Edit** / **Delete** on each card (admin only). Each item has
