@@ -54,7 +54,7 @@
         <button id="logoutBtn" class="btn btn-ghost btn-small" type="button">Log out</button>
       </div>
     </div>
-    <p class="admin-hint">You're editing YOUR page only — nothing here changes the other person's list, tab, text, images, or items. Rename it above, edit its registry links, items, and page text below, then press <strong>Save changes</strong>. <strong>Sync items from registries</strong> saves first, then pulls Amazon, Target, and Walmart items automatically from their saved public registry links (best-effort per store — stores may block it; manual items and purchases are always preserved). Babylist items come in one way only: <strong>Add Babylist items from screenshots</strong> below. Guests only ever see the public list — never buyer names or editing controls.</p>
+    <p class="admin-hint">You're editing YOUR page only — nothing here changes the other person's list, tab, text, images, or items. Rename it above, edit its registry links, items, and page text below, then press <strong>Save changes</strong>. <strong>Sync items from registries</strong> saves first, then pulls Amazon, Target, and Walmart items automatically from their saved public registry links (best-effort per store — stores may block it; manual items and purchases are always preserved). Babylist items come in via <strong>Add Babylist items from screenshots</strong> below (or a Nyx import link). Guests only ever see the public list — never buyer names or editing controls.</p>
     <div id="syncResults" class="sync-results" hidden></div>
     <div class="admin-grid">
       <label>Your list name (big tab label)
@@ -105,7 +105,7 @@
     <h3>Registry links</h3>
     <div id="registryEditors" class="admin-grid"></div>
     <h3>Add Babylist items from screenshots</h3>
-    <p class="admin-hint">Babylist blocks this site from reading registries, so this is the one way Babylist items get in: <strong>screenshot your Babylist list on your phone</strong> (scroll and take as many as you need), upload the screenshots here, and the site reads the item names and prices off them. Check the rows, fix anything it misread, then import. Importing replaces your previously imported Babylist items; manual items, purchases, and your edits are preserved. Nothing changes if no items are found.</p>
+    <p class="admin-hint">Babylist blocks this site from reading registries, so screenshot your Babylist list on your phone (scroll and take as many as you need), upload the screenshots here, and the site reads the item names and prices off them. Check the rows, fix anything it misread, then import. Importing replaces your previously imported Babylist items; manual items, purchases, and your edits are preserved. Nothing changes if no items are found.</p>
     <div class="babylist-import">
       <ol class="import-steps">
         <li>Open your Babylist registry and screenshot the items (one screenshot per screenful).</li>
@@ -122,6 +122,7 @@
       </div>
       <div id="babylistShotRows"></div>
       <div id="babylistImportResults" class="sync-results" hidden></div>
+      <p class="admin-hint">Nyx can also send you an import link — open it, enter your admin password, and confirm. It imports into your list only, same as screenshots.</p>
     </div>
   </section>
 
@@ -194,6 +195,26 @@
     </div>
     <p class="buy-view-product"><a id="buyViewProduct" href="#" target="_blank" rel="noopener noreferrer" hidden>View product details</a></p>
     <p id="buyNoLink" class="buy-nolink" hidden>The store link for this item hasn't been added yet. You can still mark it purchased here if you've bought it another way.</p>
+  </div>
+</div>
+
+<!-- Nyx Babylist import link confirmation (only appears when an
+     import link is opened; invisible in normal use) -->
+<div id="importLinkModal" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="importLinkTitle">
+    <button class="modal-close" id="importLinkClose" type="button" aria-label="Close">×</button>
+    <p class="eyebrow">🍯 Babylist import link</p>
+    <h2 id="importLinkTitle">Import Babylist items?</h2>
+    <div id="importLinkBody"></div>
+    <label id="importLinkPasswordWrap">Your admin password
+      <input id="importLinkPassword" type="password" autocomplete="current-password">
+      <span class="sync-meta">Your password decides which list receives the items — each admin imports only into their own list.</span>
+    </label>
+    <p id="importLinkError" class="form-error" hidden></p>
+    <div class="modal-actions">
+      <button id="importLinkCancel" class="btn btn-ghost" type="button">Cancel</button>
+      <button id="importLinkBtn" class="btn btn-primary" type="button">Import items</button>
+    </div>
   </div>
 </div>
 

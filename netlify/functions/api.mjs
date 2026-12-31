@@ -10,8 +10,9 @@
 //   POST   /api/admin/sync       admin only — pull items from saved registry links
 //   POST   /api/admin/import-babylist  admin only — Babylist items from
 //          screenshot import in the admin panel (OCR runs in the admin's
-//          browser; confirmed rows POST here). Babylist bot-blocks server
-//          fetches, so this is the one Babylist path. The admin password
+//          browser; confirmed rows POST here) or a Nyx import link
+//          (#babylist-import=...; admin confirms + password first).
+//          Babylist bot-blocks server fetches. The admin password
 //          determines which list receives the items.
 //   GET    /api/image/:list/:slot  public custom decoration image
 //   POST   /api/admin/image/:list/:slot   admin (own list) upload PNG/JPG/WebP <=2MB

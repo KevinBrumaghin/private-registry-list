@@ -105,7 +105,7 @@ site never wipes the list.
 - **Babylist is not synced.** Babylist bot-blocks server fetches (403
   from datacenter IPs, homepage included) even for public lists that load
   fine in incognito, so Sync skips Babylist entirely. Babylist items come
-  in one way only — screenshot import (next section). Paste the Share
+  in via screenshot import (next section) or a Nyx import link. Paste the Share
   link (`my.babylist.com/<name>`) in the single Babylist guest-link box
   so buy buttons send guests to your Babylist list. **Amazon, Target, and
   Walmart often block fetches from server/datacenter IPs** (like Netlify's)
@@ -128,7 +128,7 @@ site never wipes the list.
 
 ### Add Babylist items from screenshots
 Babylist blocks this site's server from reading registries, so this is
-the one way Babylist items get in — it works on your phone:
+the way Babylist items get in — it works on your phone:
 
 1. Open your Babylist registry and **screenshot the items** (scroll and
    take one screenshot per screenful; zooming in helps it read clearly).
@@ -145,6 +145,35 @@ Your admin password decides which list receives the items — each admin
 imports only into their own list. Importing replaces previously
 imported Babylist items but preserves manual items, purchases, and your
 title/category edits. An import that finds 0 items changes nothing.
+
+**Nyx import links (invisible unless used):** Nyx's browser can read a
+public Babylist registry even though the server can't, so Nyx can hand
+an admin a link that carries the items:
+
+```
+<site-url>/#babylist-import=<base64url-encoded JSON>
+```
+
+The JSON payload (UTF-8, base64url without padding issues — standard
+`+`/`/` replaced by `-`/`_`) is versioned:
+
+```json
+{ "v": 1, "store": "babylist",
+  "items": [ { "name": "Babylist Bottle Box - Glass", "price": 36.99,
+               "qty": 1, "category": "Feeding",
+               "image": "https://…", "url": "https://…" } ] }
+```
+
+`name` is required (≤160 chars); `price` (number or null), `qty`
+(1–99, default 1), `category`, `image`, and `url` (https only) are
+optional. Caps: 200 items, 60,000 characters of encoded payload.
+Opening a link strips the payload from the address bar, lists the
+items for confirmation, and imports only after the admin enters their
+password (which picks their list) and presses **Import items** —
+cancel or a malformed link changes nothing. Guests without an admin
+password cannot import. To generate one, Nyx reads the Babylist page,
+builds the JSON above, base64url-encodes it, and sends
+`/#babylist-import=<encoded>` to append to the site URL.
 
 ### Edit your page text
 In **Page text (your list)**, each admin can edit every guest-facing line for

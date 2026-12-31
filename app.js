@@ -1066,6 +1066,184 @@ async function importBabylistShotRows() {
   }
 }
 
+/* ---------- Nyx Babylist import link ----------
+   Nyx's browser can read a public Babylist registry even though the
+   server can't, so Nyx can hand an admin a link carrying the items:
+     <site>/#babylist-import=<base64url JSON>
+     { v: 1, store: "babylist",
+       items: [{ name, price, qty, image, url, category }] }
+   Opening it shows a confirmation listing the items; nothing imports
+   until the admin enters their password (which picks their list —
+   isolation preserved) and presses Import. The payload is stripped
+   from the address bar immediately. Screenshot import stays the
+   visible admin method; this is invisible unless a link is opened. */
+const IMPORT_LINK_MAX_CHARS = 60000;
+const IMPORT_LINK_MAX_ITEMS = 200;
+let pendingImportLink = null; // { items } or { error }
+
+function importLinkHttpsUrl(value, field) {
+  if (value == null || value === "") return "";
+  if (typeof value !== "string" || value.length > 2000) {
+    throw new Error(`an item ${field} link is invalid`);
+  }
+  let parsed;
+  try { parsed = new URL(value.trim()); } catch { throw new Error(`an item ${field} link is invalid`); }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password ||
+      !parsed.hostname.includes(".")) {
+    throw new Error(`an item ${field} link must be a plain https:// link`);
+  }
+  return parsed.toString();
+}
+function decodeBabylistImportLink(encoded) {
+  if (!encoded || encoded.length > IMPORT_LINK_MAX_CHARS ||
+      !/^[A-Za-z0-9_-]+={0,2}$/.test(encoded)) {
+    throw new Error("the link data is missing or too large");
+  }
+  let json;
+  try {
+    const b64 = encoded.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    const bytes = Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+    json = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch { throw new Error("the link data could not be read"); }
+  let payload;
+  try { payload = JSON.parse(json); } catch { throw new Error("the link data could not be read"); }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+      payload.v !== 1 || payload.store !== "babylist" ||
+      !Array.isArray(payload.items) ||
+      payload.items.length < 1 || payload.items.length > IMPORT_LINK_MAX_ITEMS) {
+    throw new Error("the link does not contain a valid Babylist item list");
+  }
+  return payload.items.map((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new Error("an item in the link is invalid");
+    }
+    const name = typeof raw.name === "string"
+      ? raw.name.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim()
+      : "";
+    if (!name || name.length > 160) throw new Error("an item name in the link is invalid");
+    let price = null;
+    if (raw.price != null && raw.price !== "") {
+      price = Number(raw.price);
+      if (!Number.isFinite(price) || price < 0 || price > 100000) {
+        throw new Error("an item price in the link is invalid");
+      }
+      price = Math.round(price * 100) / 100;
+    }
+    const qtyRaw = raw.qty ?? raw.qtyNeeded ?? 1;
+    const qty = Number(qtyRaw);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 99) {
+      throw new Error("an item quantity in the link is invalid");
+    }
+    const category = typeof raw.category === "string"
+      ? canonicalCategory(raw.category.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 60))
+      : "Other";
+    return {
+      name, price, qtyNeeded: qty, category,
+      url: importLinkHttpsUrl(raw.url, "item"),
+      image: importLinkHttpsUrl(raw.image, "image"),
+      preserveTitle: true,
+    };
+  });
+}
+// Capture + strip the payload before anything renders, so it never
+// lingers in the address bar, history, or a shared screenshot.
+function captureBabylistImportLink() {
+  const match = location.hash.match(/^#babylist-import=(.+)$/);
+  if (!match) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    pendingImportLink = { items: decodeBabylistImportLink(match[1]) };
+  } catch (err) {
+    pendingImportLink = { error: err.message };
+  }
+}
+function showBabylistImportLink() {
+  if (!pendingImportLink) return;
+  const body = $("importLinkBody");
+  const errorEl = $("importLinkError");
+  errorEl.hidden = true;
+  $("importLinkPassword").value = "";
+  if (pendingImportLink.error) {
+    $("importLinkTitle").textContent = "That import link didn't work";
+    body.innerHTML = `<p>⚠️ This Babylist import link is broken (${esc(pendingImportLink.error)}), so nothing was changed. Ask Nyx for a fresh link, or use screenshot import in admin.</p>`;
+    $("importLinkPasswordWrap").hidden = true;
+    $("importLinkBtn").hidden = true;
+    $("importLinkCancel").textContent = "Close";
+  } else {
+    const items = pendingImportLink.items;
+    $("importLinkTitle").textContent =
+      `Import ${items.length} Babylist item${items.length === 1 ? "" : "s"}?`;
+    body.innerHTML =
+      `<p>Nyx read these from your Babylist registry. Importing replaces your previously imported Babylist items; manual items, purchases, and your edits are preserved.</p>` +
+      `<ul class="import-link-list">${items.map((it) => `
+        <li>${it.image ? `<img src="${esc(it.image)}" alt="" onerror="this.remove()">` : ""}
+          <div><strong>${esc(it.name)}</strong>
+          <div class="import-link-meta">${it.price == null ? "Price not listed" : "$" + it.price.toFixed(2)} · Qty ${it.qtyNeeded} · ${esc(it.category)}</div></div>
+        </li>`).join("")}</ul>` +
+      (isAdmin
+        ? `<p>You're signed in as admin — these import into <strong>${esc((state.lists.find((l) => l.id === adminListId) || {}).name || "your list")}</strong>.</p>`
+        : "");
+    $("importLinkPasswordWrap").hidden = isAdmin;
+    $("importLinkBtn").hidden = false;
+    $("importLinkBtn").disabled = false;
+    $("importLinkCancel").textContent = "Cancel";
+  }
+  $("importLinkModal").hidden = false;
+  if (!isAdmin && !pendingImportLink.error) $("importLinkPassword").focus();
+}
+function closeBabylistImportLink() {
+  $("importLinkModal").hidden = true;
+  pendingImportLink = null;
+}
+async function confirmBabylistImportLink() {
+  if (!pendingImportLink || pendingImportLink.error) return;
+  const items = pendingImportLink.items;
+  const errorEl = $("importLinkError");
+  const btn = $("importLinkBtn");
+  errorEl.hidden = true;
+  btn.disabled = true;
+  try {
+    if (!isAdmin) {
+      const password = $("importLinkPassword").value;
+      if (!password) throw new Error("Enter your admin password to import.");
+      await enterAdmin(password); // wrong password throws; modal stays open
+      $("importLinkPassword").value = "";
+    }
+    if (localMode) {
+      const list = state.lists.find((l) => l.id === adminListId);
+      const purchasedIds = new Set((list.purchases || []).map((p) => p.itemId));
+      const kept = list.items.filter((it) =>
+        it.store !== "babylist" || it.source !== "imported" || purchasedIds.has(it.id));
+      const guest = ((list.registries || []).find((r) => r.id === "babylist") || {}).guestUrl || "";
+      list.items = kept.concat(items.map((it, i) => ({
+        id: `bl-link-${Date.now().toString(36)}-${i}`, name: it.name, store: "babylist",
+        category: it.category, categoryManual: false, priority: "medium",
+        qtyNeeded: it.qtyNeeded, price: it.price, url: it.url || guest,
+        buyUrl: it.url || "", image: it.image, note: "", source: "imported",
+      })));
+      currentListId = adminListId;
+      if (!(await saveAdmin({ quiet: true }))) throw new Error("could not save");
+    } else {
+      const data = await api("/admin/import-babylist", {
+        method: "POST", admin: true, body: JSON.stringify({ items }),
+      });
+      state = data.state;
+      currentListId = adminListId;
+      dirty = false;
+      editorsStale = true;
+    }
+    closeBabylistImportLink();
+    render();
+    toast("Babylist items imported ✓");
+    $("itemGrid").scrollIntoView({ behavior: "smooth" });
+  } catch (err) {
+    errorEl.textContent = err.message;
+    errorEl.hidden = false;
+    btn.disabled = false;
+  }
+}
+
 /* ---------- buy popup ---------- */
 function openBuy(itemId) {
   const item = curList().items.find((it) => it.id === itemId);
@@ -1289,7 +1467,15 @@ function showLoadError(err) {
   el.hidden = false;
 }
 
+// Tapping an import link while the site is already open in a tab only
+// changes the hash (no reload), so listen for that too.
+window.addEventListener("hashchange", () => {
+  captureBabylistImportLink();
+  if (pendingImportLink && state) showBabylistImportLink();
+});
+
 document.addEventListener("DOMContentLoaded", async () => {
+  captureBabylistImportLink();
   const savedGroup = localStorage.getItem(GROUP_KEY);
   if (["site", "type", "none"].includes(savedGroup)) $("groupBy").value = savedGroup;
   $("groupBy").addEventListener("change", () => {
@@ -1368,6 +1554,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       el.hidden = false;
     }
   };
+  $("importLinkBtn").addEventListener("click", confirmBabylistImportLink);
+  $("importLinkCancel").addEventListener("click", closeBabylistImportLink);
+  $("importLinkClose").addEventListener("click", closeBabylistImportLink);
+  $("importLinkModal").addEventListener("click", (e) => { if (e.target === $("importLinkModal")) closeBabylistImportLink(); });
+  $("importLinkPassword").addEventListener("keydown", (e) => { if (e.key === "Enter") confirmBabylistImportLink(); });
   $("loginBtn").addEventListener("click", doLogin);
   $("loginPassword").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); });
   $("logoutBtn").addEventListener("click", exitAdmin);
@@ -1412,6 +1603,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeBuy();
+      closeBabylistImportLink();
       $("loginModal").hidden = true;
       $("itemModal").hidden = true;
     }
@@ -1421,6 +1613,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (adminPassword) {
     try {
       await enterAdmin(adminPassword);
+      showBabylistImportLink();
       return;
     } catch (e) {
       adminPassword = "";
@@ -1434,5 +1627,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     showLoadError(err);
     return;
   }
-  if (location.hash === "#admin") $("adminBtn").click();
+  if (pendingImportLink) showBabylistImportLink();
+  else if (location.hash === "#admin") $("adminBtn").click();
 });

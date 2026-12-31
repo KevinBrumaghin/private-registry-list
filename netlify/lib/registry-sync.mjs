@@ -421,7 +421,9 @@ function makeImportedItem(store, baseUrl, fields) {
     id: stableImportedId(store, url, name),
     name,
     store,
-    category: categorize(name),
+    category: typeof fields.category === "string" && fields.category.trim()
+      ? fields.category.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 60)
+      : categorize(name),
     categoryManual: false,
     nameManual: false,
     priority: "medium",
@@ -878,16 +880,19 @@ export function mergeImportedItems(state, store, imported) {
   };
 }
 
-/* ---------------- Babylist screenshot import ----------------
+/* ---------------- Babylist screenshot / import-link import ----------------
  *
  * Babylist bot-blocks server fetches (403 from datacenter IPs, homepage
  * included — verified Dec 2026), and bookmarklet/paste both failed for
- * Kevin (CSP/mobile; names/prices not copyable). The ONE Babylist path
- * is screenshot import: admin uploads screenshots of their Babylist
+ * Kevin (CSP/mobile; names/prices not copyable). The visible Babylist
+ * path is screenshot import: admin uploads screenshots of their Babylist
  * list, OCR in their browser reads names/prices into editable rows,
- * admin confirms, rows POST here. No proxy/evasion/CAPTCHA bypass. */
+ * admin confirms, rows POST here. Nyx can also hand an admin an import
+ * link (#babylist-import=<base64url JSON>) carrying items Nyx's browser
+ * read; the admin confirms + enters their password and the same rows
+ * POST here. No proxy/evasion/CAPTCHA bypass. */
 
-// Normalize raw screenshot-import rows into imported items, deduped the
+// Normalize raw screenshot/import-link rows into imported items, deduped the
 // same way parseRegistryHtml dedupes (canonical URL, else title).
 export function normalizeBabylistImport(rawItems, baseUrl = "https://my.babylist.com/") {
   const items = [];
@@ -901,6 +906,7 @@ export function normalizeBabylistImport(rawItems, baseUrl = "https://my.babylist
       price: raw.price,
       image: raw.image || raw.img || "",
       qtyNeeded: raw.qtyNeeded ?? raw.qty ?? raw.needs ?? 1,
+      category: raw.category,
       preserveTitle: raw.preserveTitle === true,
     });
     if (!item) continue;
