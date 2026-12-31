@@ -102,14 +102,17 @@ site never wipes the list.
   Walmart often block fetches from server/datacenter IPs** (like Netlify's)
   or demand a robot check, so their sync may fail with a "blocked" message
   even with a correct link. That's the store, not your setup.
-- **Target specifically:** use the **Share button** link
-  (`target.com/gift-registry/giftgiver?registryId=…`) in **both** Target
-  boxes — not the manage page you see while logged in. Test the link in an
-  incognito/private window: if it loads there with no login, it's the right
-  public link. Sync automatically tries the guest link (and Target's
-  normalized giftgiver URL) if the sync link fails. If Target still says
-  "blocked," Target/Akamai is rejecting Netlify's server fetch even though
-  your list is public — add Target items manually or try Sync again later.
+- **Target specifically:** Target's registry page is a JavaScript shell —
+  the items aren't in the page HTML at all, they load through Target's
+  registry API (`api.target.com/registries/v2/.../gift_givers`), which is
+  exactly what Sync calls, the same way the guest page does. Either Share
+  link form works in both Target boxes:
+  `target.com/gift-registry/gift/<name>` or
+  `target.com/gift-registry/giftgiver?registryId=…`. A public list that
+  loads in an incognito/private window with no login will sync; if Sync
+  ever says "blocked," Target rejected the server request (bot check) —
+  that is not a login/privacy problem with your list. Try Sync again
+  later, or add Target items manually.
 - A failed store never wipes its existing items and never blocks the other
   stores. **Manual add/edit remains the fallback** for anything sync misses,
   and prices/quantities only appear when the registry page exposes them.

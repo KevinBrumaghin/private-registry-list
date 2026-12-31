@@ -403,7 +403,7 @@ function renderAdminEditors() {
       <label>${esc(r.name)} sync link (items are pulled from here)
         <input type="url" data-registry-url="${esc(r.id)}" value="${esc(r.url || "")}"
                placeholder="https://… public ${esc(r.name)} registry URL">
-        <span class="sync-meta">The public/shareable registry page Sync reads items from.${r.id === "target" ? " For Target, use the Share button link (target.com/gift-registry/giftgiver?registryId=…) in BOTH Target boxes — not the manage page you see logged in. Test it in an incognito/private window: it should load with no login. Sync also tries the guest link automatically if this one fails." : ""}</span>
+        <span class="sync-meta">The public/shareable registry page Sync reads items from.${r.id === "target" ? " For Target, the Share link works in both boxes — either target.com/gift-registry/gift/<name> or …/giftgiver?registryId=…. Sync pulls Target items through Target\u2019s registry API (the page itself is a JS shell with no items in it)." : ""}</span>
       </label>
       <label>${esc(r.name)} guest list link (where buy buttons send people)
         <input type="url" data-registry-guest-url="${esc(r.id)}" value="${esc(r.guestUrl || "")}"

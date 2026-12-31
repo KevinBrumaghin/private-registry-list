@@ -911,7 +911,7 @@ export function blockedError(store, detail = "") {
   const label = storeLabel(store);
   const suffix = detail ? ` (${detail})` : "";
   if (store === "target") {
-    return `Target blocked the sync request with a bot check${suffix} — your list may still be public; this is Target blocking server fetches, not a login problem. Paste the Share link (target.com/gift-registry/giftgiver?registryId=…) into BOTH Target boxes, test it in an incognito/private window (it should load with no login), then Sync again. If it still blocks, add Target items manually.`;
+    return `Target blocked the sync request${suffix} — Target loads registry items through its app API and rejected that request from this server. Your list may still be public (if the link loads in an incognito/private window with no login, it is); this is not a login problem. Try Sync again later, or add Target items manually.`;
   }
   return `${label} blocked the automatic fetch${suffix}. Your list may still be public — this is the store blocking server fetches. Try the Share/guest-view link in both link boxes, or add items manually.`;
 }
@@ -936,10 +936,10 @@ export function classifyEmptyPage(html) {
   if (/registry (is )?private|this registry is private|registry not found|couldn'?t find (that|the|your) registry|registry (has been )?(removed|deleted)|page not found/i.test(text)) {
     return "not-found";
   }
-  if (/(sign|log) in to (view|see|access)/i.test(text) &&
-      !/gift registry|baby registry|registry items|items requested/i.test(text)) {
-    return "not-found";
-  }
+  // NOTE: a Target gift-registry page is a JS shell — items load via
+  // Target's app API, so the HTML legitimately contains sign-in links and
+  // zero items for a perfectly public list. Never classify that as
+  // login/private; the API path below is the real Target sync.
   return "no-items";
 }
 
@@ -1001,6 +1001,290 @@ export function candidateRegistryUrls(store, registry) {
   return candidates;
 }
 
+/* ---------------- Target registry API ----------------
+ *
+ * Target's gift-registry page is a JavaScript shell: the HTML contains no
+ * items at all (verified live against a public registry, Dec 2026). The
+ * page resolves the custom slug via
+ *   GET  api.target.com/registries/v2/custom_urls/<slug>
+ * then loads items via
+ *   POST api.target.com/registries/v2/<registry_id>/gift_givers
+ * with the public web api key embedded in the page config. We do exactly
+ * what the guest page does — public list, no login, no CAPTCHA bypass.
+ * The key is extracted from the fetched page when possible so a rotation
+ * doesn't break sync; the constant is only a fallback (it is the public
+ * client key Target ships to every browser).
+ */
+const TARGET_FALLBACK_API_KEY = "a85fa3a4f72483a59c54a7ac8c223fa4d16588c7";
+const TARGET_LOCATION_ID = 3991; // Target's own web default
+
+export function extractTargetApiKey(html) {
+  const match = String(html || "").match(/apiKey\\?"\s*:\s*\\?"([a-f0-9]{40})/i);
+  return match ? match[1] : "";
+}
+
+function targetSlugAndId(registry) {
+  let slug = "";
+  let registryId = "";
+  for (const source of [registry?.url, registry?.guestUrl]) {
+    const value = String(source || "").trim();
+    if (!value) continue;
+    if (!slug) slug = targetGiftSlug(value);
+    if (!registryId) {
+      try {
+        const parsed = new URL(value);
+        const param = parsed.searchParams.get("registryId") ||
+          parsed.searchParams.get("registry_id") || "";
+        if (/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(param) || /^\d{10,}$/.test(param)) {
+          registryId = param;
+        }
+      } catch { /* ignore */ }
+    }
+  }
+  // Sanitize before interpolating into an API path (SSRF / injection guard).
+  if (slug && !/^[A-Za-z0-9_-]{1,80}$/.test(slug)) slug = "";
+  if (registryId && !/^[A-Za-z0-9-]{4,64}$/.test(registryId)) registryId = "";
+  return { slug, registryId };
+}
+
+export function parseTargetGiftGivers(data, registryGuestUrl) {
+  const groups = data && typeof data === "object" && data.registry_items &&
+    typeof data.registry_items === "object"
+    ? Object.values(data.registry_items).filter(Array.isArray)
+    : [];
+  const items = [];
+  const seen = new Set();
+  for (const group of groups) {
+    for (const entry of group) {
+      if (!entry || typeof entry !== "object") continue;
+      const inner = entry.item && typeof entry.item === "object" ? entry.item : {};
+      const enrichment = inner.enrichment && typeof inner.enrichment === "object"
+        ? inner.enrichment : {};
+      const title = entry.title || entry.item_title ||
+        inner.product_description?.title || "";
+      const tcin = entry.tcin || entry.TCIN || "";
+      const url = enrichment.buy_url || entry.external_product_url ||
+        (tcin ? `https://www.target.com/p/-/A-${tcin}` : "");
+      const image = enrichment.images?.primary_image_url ||
+        inner.image_info?.primary_image?.url ||
+        entry.external_product_image_url || entry.image_url || "";
+      const price = entry.price && typeof entry.price === "object"
+        ? entry.price.current_retail ?? entry.price.formatted_current_price
+        : entry.price ?? entry.external_product_price;
+      const item = makeImportedItem("target", registryGuestUrl, {
+        name: title,
+        url,
+        // Buy through the registry guest page so the purchase counts.
+        buyUrl: registryGuestUrl,
+        image,
+        price,
+        qtyNeeded: entry.requested_quantity ?? entry.quantity_requested ?? 1,
+      });
+      if (!item) continue;
+      const key = normalizeItemUrl(item.url) || normalizeTitle(item.name);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push(item);
+      if (items.length >= MAX_ITEMS_PER_STORE) return items;
+    }
+  }
+  return items;
+}
+
+async function targetApiJson(path, params, { method = "GET", body = null, referer = "" } = {}, fetchImpl) {
+  const url = new URL(path, "https://api.target.com/");
+  // SSRF guard: constructed URLs only, exact Target API host.
+  if (url.hostname !== "api.target.com" || url.protocol !== "https:") {
+    return { ok: false, status: "invalid-url", error: "Invalid Target API URL." };
+  }
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== "") {
+      url.searchParams.set(key, String(value));
+    }
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  let res;
+  try {
+    res = await fetchImpl(url.toString(), {
+      method,
+      signal: controller.signal,
+      headers: {
+        "user-agent": USER_AGENT,
+        accept: "application/json",
+        "accept-language": "en-US,en;q=0.9",
+        ...(body ? { "content-type": "application/json" } : {}),
+        ...(referer ? { referer } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    const timedOut = err && err.name === "AbortError";
+    return {
+      ok: false,
+      status: timedOut ? "timeout" : "fetch-error",
+      error: timedOut
+        ? "Target's registry API took too long to respond."
+        : "Couldn't reach Target's registry API.",
+    };
+  }
+  clearTimeout(timer);
+  const text = (await res.text()).slice(0, MAX_HTML_BYTES);
+  let data = null;
+  try { data = JSON.parse(text); } catch { /* non-JSON */ }
+  if (res.status === 403 || res.status === 429 || res.status === 503) {
+    return { ok: false, status: "blocked", httpStatus: res.status, error: blockedError("target", `HTTP ${res.status}`) };
+  }
+  if (res.status === 404) {
+    return { ok: false, status: "not-found", httpStatus: 404, error: notFoundError("target") };
+  }
+  if (!res.ok && res.status !== 206) {
+    return {
+      ok: false,
+      status: "api-error",
+      httpStatus: res.status,
+      error: `Target loads registry items through its app API and that request failed (HTTP ${res.status}). Your public link may still be fine — try Sync again later, or add Target items manually.`,
+    };
+  }
+  if (!data || typeof data !== "object") {
+    return {
+      ok: false,
+      status: "api-error",
+      error: "Target's registry API returned an unreadable response. Try Sync again later, or add Target items manually.",
+    };
+  }
+  return { ok: true, data, httpStatus: res.status };
+}
+
+// Pull Target items the way the guest page does. Returns
+// { ok, items, registryId, guestUrl } or { ok:false, status, error }.
+async function fetchTargetRegistryItemsWithKey(registry, fetchImpl, apiKey) {
+  const { slug, registryId: idFromUrl } = targetSlugAndId(registry);
+  if (!slug && !idFromUrl) {
+    return {
+      ok: false,
+      status: "no-items",
+      error: "Couldn't find a registry name or ID in that Target link. Paste the Share link (target.com/gift-registry/gift/<name> or …/giftgiver?registryId=…) into the Target boxes, then Sync again.",
+    };
+  }
+  const guestUrl = String(registry?.guestUrl || registry?.url || "").trim() ||
+    (slug ? `https://www.target.com/gift-registry/gift/${slug}` : "");
+  const referer = guestUrl || "https://www.target.com/gift-registry";
+
+  const snId = () => Math.floor(Math.random() * 0x5f5e0ff) + 1;
+  const baseParams = { channel: "WEB", sub_channel: "TGTWEB", key: apiKey };
+
+  let registryId = idFromUrl;
+  if (!registryId && slug) {
+    const resolved = await targetApiJson(
+      `/registries/v2/custom_urls/${encodeURIComponent(slug)}`,
+      { ...baseParams, sn_id: snId() },
+      { referer },
+      fetchImpl
+    );
+    if (!resolved.ok) return resolved;
+    registryId = String(resolved.data.registry_id || "");
+    if (!/^[A-Za-z0-9-]{4,64}$/.test(registryId)) {
+      return { ok: false, status: "not-found", error: notFoundError("target") };
+    }
+  }
+
+  const items = [];
+  const seen = new Set();
+  let itemsCount = null;
+  for (let page = 1; page <= 10; page += 1) {
+    const body = {
+      location_id: TARGET_LOCATION_ID,
+      registry_id: registryId,
+      channel: "WEB",
+      sub_channel: "TGTWEB",
+      pricing_context: "DIGITAL",
+      contents_field_group: "REGISTRY_ITEMS",
+      filters: { types: ["ALL"], sub_types: ["ALL"], category: null },
+      group_by: { field: "CATEGORY" },
+      sort: { field: "PRICE", order: "ASCENDING" },
+      page,
+      per_page: 24,
+    };
+    const result = await targetApiJson(
+      `/registries/v2/${encodeURIComponent(registryId)}/gift_givers`,
+      {
+        ...baseParams,
+        sn_id: snId(),
+        location_id: TARGET_LOCATION_ID,
+        pricing_context: "DIGITAL",
+        contents_field_group: "REGISTRY_ITEMS",
+        page,
+        per_page: 24,
+      },
+      { method: "POST", body, referer },
+      fetchImpl
+    );
+    if (!result.ok) {
+      if (items.length) break; // keep what earlier pages gave us
+      return result;
+    }
+    if (itemsCount === null && Number.isFinite(Number(result.data.items_count))) {
+      itemsCount = Number(result.data.items_count);
+    }
+    const pageItems = parseTargetGiftGivers(result.data, guestUrl);
+    let fresh = 0;
+    for (const item of pageItems) {
+      const key = normalizeItemUrl(item.url) || normalizeTitle(item.name);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push(item);
+      fresh += 1;
+    }
+    if (fresh === 0) break;
+    if (itemsCount !== null && items.length >= itemsCount) break;
+    if (pageItems.length < 24) break;
+    if (items.length >= MAX_ITEMS_PER_STORE) break;
+  }
+
+  if (items.length === 0) {
+    return {
+      ok: false,
+      status: "no-items",
+      registryId,
+      error: itemsCount === 0
+        ? "Target registry found, but it has no items yet. Add items on Target, then Sync again."
+        : "Target's registry API returned no readable items. Try Sync again later, or add Target items manually.",
+    };
+  }
+  return { ok: true, items: items.slice(0, MAX_ITEMS_PER_STORE), registryId, guestUrl };
+}
+
+
+export async function fetchTargetRegistryItems(registry, fetchImpl = fetch) {
+  // Fewest requests first (Target bot-checks rapid-fire calls): known
+  // public web key, no page fetch. If rejected, fetch the page once for
+  // a fresh key (rotation) and retry; also one short-delay retry for a
+  // transient bot check.
+  const first = await fetchTargetRegistryItemsWithKey(
+    registry, fetchImpl, TARGET_FALLBACK_API_KEY
+  );
+  if (first.ok || (first.status !== "blocked" && first.status !== "api-error")) {
+    return first;
+  }
+  const candidates = candidateRegistryUrls("target", registry);
+  if (candidates.length) {
+    const page = await fetchRegistryHtml("target", candidates[0], fetchImpl);
+    const freshKey = page.ok ? extractTargetApiKey(page.html) : "";
+    if (freshKey && freshKey !== TARGET_FALLBACK_API_KEY) {
+      const retry = await fetchTargetRegistryItemsWithKey(registry, fetchImpl, freshKey);
+      if (retry.ok) return retry;
+      return retry.status === "blocked" ? first : retry;
+    }
+  }
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  const retry = await fetchTargetRegistryItemsWithKey(
+    registry, fetchImpl, TARGET_FALLBACK_API_KEY
+  );
+  return retry.ok ? retry : first;
+}
+
 /* ---------------- sync all registries ---------------- */
 
 // Mutates a copy of state; returns { state, results } where results has one
@@ -1038,12 +1322,23 @@ export async function syncRegistries(state, fetchImpl = fetch, now = new Date())
       continue;
     }
 
+    // Target items only exist behind its app API (the page is a JS
+    // shell), so try that first; HTML parsing is the fallback.
+    let imported = [];
+    let failure = null;
+    if (store === "target") {
+      const api = await fetchTargetRegistryItems(registry, fetchImpl);
+      if (api.ok && api.items.length > 0) {
+        imported = api.items;
+      } else if (!api.ok) {
+        failure = { status: api.status, error: api.error };
+      }
+    }
+
     // Try each candidate (sync link, normalized guest view, guest link)
     // until one yields items. A page containing "sign in" text still
     // succeeds when items parse — classification only applies at zero.
-    let imported = [];
-    let failure = null;
-    for (const candidate of candidates) {
+    for (const candidate of imported.length ? [] : candidates) {
       const fetched = await fetchRegistryHtml(store, candidate, fetchImpl);
       if (!fetched.ok) {
         failure = failure || { status: fetched.status, error: fetched.error };
