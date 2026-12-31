@@ -492,9 +492,9 @@ function openBuy(itemId) {
   const link = registryUrl || productUrl;
   $("buyStore").textContent = storeName + (item.category ? " · " + item.category : "");
   $("buyTitle").textContent = item.name;
-  $("buyReminder").innerHTML = registryUrl
-    ? `Please buy through our ${esc(storeName)} registry: open the registry below, find <strong>${esc(item.name)}</strong> there, and <strong>add it to your cart from the registry page</strong> so the purchase counts toward our registry. Then come back to this page, <strong>mark this item as purchased</strong>, and <strong>leave your name</strong> below so we know who to thank and nobody buys a duplicate.`
-    : `Before you check out: please come back to this page after buying, <strong>mark this item as purchased</strong>, and <strong>leave your name</strong> below so we know who to thank and nobody buys a duplicate.`;
+  $("buyReminder").innerHTML =
+    `Open the link, find <strong>${esc(item.name)}</strong> and buy it on that site. ` +
+    `Then come back here, <strong>mark it as purchased</strong>, and <strong>leave your name</strong>.`;
   $("buyName").value = "";
   $("buyError").hidden = true;
   const left = remaining(item);
@@ -503,9 +503,7 @@ function openBuy(itemId) {
   const openLink = $("buyOpenLink");
   if (link) {
     openLink.href = link;
-    openLink.textContent = registryUrl
-      ? `Buy through our ${storeName} registry`
-      : "Open item at " + storeName;
+    openLink.textContent = "Open the link";
     openLink.hidden = false;
     $("buyNoLink").hidden = true;
   } else {

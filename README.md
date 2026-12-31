@@ -4,11 +4,9 @@ One public gift list that links out to all four registries — **Babylist, Amazo
 Target, and Walmart** — with a private password admin for Kevin & Alexis.
 
 - **Guests** (anyone with the public link) see the list, filter/search it, click
-  **Buy at …** on an item, and get a popup that sends them to **buy through the
-  store registry** (add to cart from the registry page, so the purchase counts
-  toward the registry's welcome box / completion perks and purchased marking),
-  with a secondary view-product link, then reminds them to come back, mark the
-  item purchased, and leave their name. Guests have **no editing controls**, and
+  **Buy at …** on an item, and get a simple popup: open the link (the guest
+  list for that store), find the item and buy it on that site, then come
+  back, mark it as purchased, and leave their name. Guests have **no editing controls**, and
   buyer names are never sent to guest browsers — they only see how many of each
   item are still needed.
 - **Admin** (Kevin/Alexis) logs in with a password to edit items, registry links,
