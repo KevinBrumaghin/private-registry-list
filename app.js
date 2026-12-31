@@ -503,20 +503,25 @@ function renderAdminEditors() {
   $("textEmptyMessage").value = text.emptyMessage;
   $("textFooter").value = text.footer;
   renderImageEditors();
-  renderBabylistImport();
   $("registryEditors").innerHTML = curList().registries.map((r) => `
     <div class="registry-editor">
       <h4>${esc(r.name)}</h4>
+      ${r.id === "babylist" ? `
+      <label>Babylist guest list link (where buy buttons send people)
+        <input type="url" data-registry-guest-url="babylist" value="${esc(r.guestUrl || r.url || "")}"
+               placeholder="https://my.babylist.com/…">
+        <span class="sync-meta">Paste the Share link (my.babylist.com/&lt;name&gt;). Babylist blocks Sync, so Babylist items are added from screenshots in the section below — this link is just where guests go to buy.</span>
+      </label>` : `
       <label>${esc(r.name)} sync link (items are pulled from here)
         <input type="url" data-registry-url="${esc(r.id)}" value="${esc(r.url || "")}"
                placeholder="https://… public ${esc(r.name)} registry URL">
-        <span class="sync-meta">The public/shareable registry page Sync reads items from.${r.id === "babylist" ? " For Babylist, paste the Share link (my.babylist.com/<name>) in both boxes. Babylist blocks server Sync even for public lists, so import Babylist items with the bookmarklet/paste section below." : ""}${r.id === "target" ? " For Target, the Share link works in both boxes — either target.com/gift-registry/gift/<name> or …/giftgiver?registryId=…. Sync pulls Target items through Target\u2019s registry API (the page itself is a JS shell with no items in it)." : ""}</span>
+        <span class="sync-meta">The public/shareable registry page Sync reads items from.${r.id === "target" ? " For Target, the Share link works in both boxes — either target.com/gift-registry/gift/<name> or …/giftgiver?registryId=…. Sync pulls Target items through Target\u2019s registry API (the page itself is a JS shell with no items in it)." : ""}</span>
       </label>
       <label>${esc(r.name)} guest list link (where buy buttons send people)
         <input type="url" data-registry-guest-url="${esc(r.id)}" value="${esc(r.guestUrl || "")}"
                placeholder="https://… direct guest-view list URL">
         <span class="sync-meta">Use the Share link from ${esc(r.name)} — the direct list guests land on to add to cart, not the registry home/manage page. Leave blank to use the sync link.</span>
-      </label>
+      </label>`}
       <span class="sync-meta">${r.lastSyncedAt
         ? `Last synced ${esc(new Date(r.lastSyncedAt).toLocaleString())}${r.lastSyncCount != null ? ` · ${r.lastSyncCount} items` : ""}`
         : "Not synced yet"}${r.lastSyncError ? `<br><span class="sync-error">Last sync: ${esc(r.lastSyncError)}</span>` : ""}</span>
@@ -685,6 +690,8 @@ function collectAdminEdits() {
   document.querySelectorAll("[data-registry-guest-url]").forEach((input) => {
     const reg = registryFor(input.getAttribute("data-registry-guest-url"));
     if (reg) reg.guestUrl = input.value.trim();
+    // Babylist has one link box (guest); keep url mirrored for buy routing.
+    if (reg && reg.id === "babylist") reg.url = reg.guestUrl;
   });
 }
 
@@ -812,147 +819,250 @@ async function syncFromRegistries() {
   }
 }
 
-/* ---------- Babylist browser import (bookmarklet + paste) ----------
-   Babylist bot-blocks server fetches, so Babylist items import from the
-   admin's own browser: the bookmarklet below runs on their Babylist
-   registry page, extracts the items from the page, and POSTs them to
-   this site's API (admin password determines which list). Paste import
-   is the phone fallback. */
-function babylistBookmarkletCode() {
-  const origin = location.origin && location.origin !== "null" ? location.origin : "";
-  const script = `(async()=>{
-var ORIGIN=${JSON.stringify(origin)};
-function txt(e){return ((e&&e.innerText)||(e&&e.textContent)||"").replace(/\\s+/g," ").trim()}
-var purchasedHead=null;
-document.querySelectorAll("h1,h2,h3,h4,h5").forEach(function(h){if(/^(all\\s+)?purchased(\\s+gifts)?$/i.test(txt(h)))purchasedHead=h});
-function afterPurchased(el){return !!(purchasedHead&&(purchasedHead.compareDocumentPosition(el)&4))}
-function cardFor(marker){
-  var card=marker;
-  for(var d=0;d<8;d++){
-    var parent=card.parentElement;
-    if(!parent)break;
-    var count=0;
-    parent.querySelectorAll("button,a").forEach(function(e){if(/^i purchased this$/i.test(txt(e)))count++});
-    if(count>1)break;
-    card=parent;
-  }
-  return card;
-}
-function extract(card){
-  var title="";
-  var heads=card.querySelectorAll("h2,h3,h4,h5");
-  for(var i=0;i<heads.length&&!title;i++){var t=txt(heads[i]);if(t.length>=3&&!/purchased/i.test(t))title=t}
-  var img=card.querySelector("img");
-  if(!title&&img)title=(img.alt||"").trim();
-  var links=[];
-  card.querySelectorAll("a[href]").forEach(function(a){
-    if(!title){var lt=(a.getAttribute("aria-label")||a.title||txt(a)||"").trim();if(lt.length>=3&&!/purchased|add to/i.test(lt))title=lt}
-    try{links.push(new URL(a.getAttribute("href"),location.href).href)}catch(e){}
-  });
-  if(!title)return null;
-  var body=txt(card);
-  var priceMatch=body.match(/\\$\\s?(\\d{1,4}(?:,\\d{3})*(?:\\.\\d{2})?)/);
-  var needsMatch=body.match(/(?:still\\s+)?needs?\\s*:?\\s*(\\d{1,2})\\b/i);
-  var url="";
-  for(var j=0;j<links.length;j++){if(/\\/gp\\//i.test(links[j])){url=links[j];break}}
-  if(!url)for(var k=0;k<links.length;k++){if(/^https:\\/\\//i.test(links[k])&&!/babylist\\.com/i.test(links[k])){url=links[k];break}}
-  if(!url)for(var m=0;m<links.length;m++){if(/^https:\\/\\//i.test(links[m])){url=links[m];break}}
-  var image="";
-  if(img){image=img.currentSrc||img.src||"";if(!image&&img.srcset)image=img.srcset.split(",")[0].trim().split(/\\s+/)[0]}
-  return {name:title,price:priceMatch?priceMatch[1].replace(/,/g,""):null,
-    qtyNeeded:needsMatch?Number(needsMatch[1]):1,url:url,image:image};
-}
-var items=[],seen={};
-var markers=[];
-document.querySelectorAll("button,a").forEach(function(e){
-  if(/^i purchased this$/i.test(txt(e))&&!afterPurchased(e))markers.push(e);
-});
-markers.forEach(function(marker){
-  var item=extract(cardFor(marker));
-  if(!item)return;
-  var key=(item.url||item.name).toLowerCase();
-  if(seen[key])return;
-  seen[key]=1;items.push(item);
-});
-if(!items.length){
-  alert("No Babylist items found on this page. Open your Babylist registry page, scroll so the items load, then click the bookmark again.");
-  return;
-}
-var pw=prompt("Found "+items.length+" Babylist item(s). Enter your registry admin password to import them:");
-if(!pw)return;
-try{
-  var res=await fetch(ORIGIN+"/api/admin/import-babylist",{
-    method:"POST",
-    headers:{"content-type":"application/json","x-admin-password":pw},
-    body:JSON.stringify({items:items,sourceUrl:location.href})
-  });
-  var data=await res.json().catch(function(){return{}});
-  if(!res.ok)throw new Error(data.error||("Import failed ("+res.status+")"));
-  alert("Imported "+data.count+" Babylist item(s) to \\""+(data.listName||"your list")+"\\" ("+data.added+" new, "+data.updated+" updated). Refresh your registry site to see them.");
-}catch(err){
-  alert("Babylist import failed: "+err.message+"\\nIf this keeps happening, use the paste import in your site admin panel instead.");
-}
-})();`;
-  return "javascript:" + encodeURI(script.replace(/\n/g, ""));
-}
-function renderBabylistImport() {
-  const link = $("babylistBookmarklet");
-  const code = $("babylistBookmarkletCode");
-  if (!link || !code) return;
-  const href = babylistBookmarkletCode();
-  link.setAttribute("href", href);
-  code.value = href;
-}
-let babylistPastePreviewedFor = "";
-async function babylistPasteAction(previewOnly) {
-  const resultsEl = $("babylistImportResults");
-  const paste = $("babylistPaste").value;
-  resultsEl.hidden = false;
-  if (!paste.trim()) {
-    resultsEl.innerHTML = "<p>Paste your copied Babylist registry page first.</p>";
-    return;
-  }
-  if (localMode || isLocalHost) {
-    resultsEl.innerHTML = "<p><strong>Paste import needs the deployed Netlify site</strong> — local preview has no server to import into.</p>";
-    return;
-  }
-  const doPreview = previewOnly || babylistPastePreviewedFor !== paste;
-  const btn = $(doPreview ? "babylistPastePreviewBtn" : "babylistPasteImportBtn");
-  btn.disabled = true;
-  resultsEl.innerHTML = doPreview ? "<p>Reading paste…</p>" : "<p>Importing…</p>";
-  try {
-    if (!doPreview && !(await saveAdmin({ quiet: true }))) {
-      resultsEl.innerHTML = "<p>Fix the registry links above, then import again.</p>";
-      return;
+/* ---------- Babylist screenshot import (the ONE Babylist path) ----------
+   Babylist bot-blocks server fetches (403 even for public lists), the
+   bookmarklet died on CSP/mobile, and item names/prices aren't copyable
+   for paste. Screenshots always work: the admin screenshots their
+   Babylist list on their phone, uploads here, and Tesseract.js OCR
+   (loaded from CDN only when needed, runs on-device — screenshots never
+   leave the browser) reads names/prices into editable rows. The admin
+   confirms/corrects rows before anything imports. */
+// BEGIN OCR PARSER (extracted by tests)
+function parseBabylistOcrText(text) {
+  const JUNK = /^(i purchased this|purchased this|add to cart|add to registry|buy now|view( item| details)?|reserve( gift)?|group gift|cash fund|most wanted|still needed|quantity|qty|share|print|filter|sort( by)?|all gifts|gift list|registry|baby registry|babylist|babylist shop|amazon|target|walmart|etsy|feeding|diapering|diapers( &| and)? wipes|clothing|nursery|gear|bath( &| and)? health|toys( &| and)? books|sleep|essentials|health|play|strollers( &| and)? car seats|home|search|sign in|log in|menu|back|done|next|see all|view all|gift tracker|checklist)$/i;
+  const found = [];
+  let candidate = null;
+  const flush = () => {
+    if (candidate && candidate.name && candidate.price !== null) found.push(candidate);
+    candidate = null;
+  };
+  for (const rawLine of String(text || "").split(/\r?\n/)) {
+    let line = rawLine.replace(/\s+/g, " ").trim().replace(/^[-•*|]+\s*/, "").replace(/[|]+$/, "").trim();
+    if (!line) continue;
+    if (/^(all\s+)?purchased(\s+gifts)?$/i.test(line)) break;
+    if (/^i purchased this$/i.test(line)) { flush(); continue; }
+    // Page header / meta lines from the screenshot.
+    if (/baby registry|registry at babylist/i.test(line)) continue;
+    if (/['’]s$/i.test(line) && line.split(" ").length <= 6) continue; // "Alexis and Kevin Brumaghin's" header line
+    if (/^(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},?\s+\d{4}$/i.test(line)) continue;
+    if (/^[A-Z][a-z]+(?: [A-Z][a-z]+)?, [A-Z]{2}$/.test(line)) continue; // "Brewster, NY"
+    if (/^\d+\s+(items?|gifts?|days?)\b/i.test(line)) continue;
+    const needs = line.match(/(?:still\s+)?needs?\s*:?\s*(\d{1,2})\b/i);
+    const prices = [...line.matchAll(/\$\s?(\d{1,4}(?:,\d{3})*(?:\.\d{2})?)/g)];
+    if (needs && line.length < 40 && !prices.length) {
+      if (candidate) candidate.qtyNeeded = Number(needs[1]);
+      continue;
     }
-    const data = await api("/admin/import-babylist", {
-      method: "POST", admin: true,
-      body: JSON.stringify({ paste, preview: doPreview }),
+    if (prices.length) {
+      const before = line.slice(0, prices[0].index).replace(/[\s:·|-]+$/, "").trim();
+      if (!candidate && before && !JUNK.test(before)) {
+        candidate = { name: before, price: null, qtyNeeded: 1, url: "", image: "" };
+      }
+      if (candidate && candidate.price === null) {
+        candidate.price = Number(prices[0][1].replace(/,/g, ""));
+        if (needs) candidate.qtyNeeded = Number(needs[1]);
+      }
+      // A second price on the card is the "was" price — ignore it.
+      continue;
+    }
+    if (JUNK.test(line) || line.length < 3 || !/[a-z]/i.test(line)) continue;
+    if (/^(needs?|purchased|quantity|was|now|sale|save)\b/i.test(line)) continue;
+    if (/^\$/.test(line)) continue;
+    // Title line. After a priced card this starts the next card; before
+    // the price it may be brand + title lines, so join them.
+    if (candidate && candidate.price !== null) flush();
+    if (!candidate) {
+      candidate = { name: line, price: null, qtyNeeded: 1, url: "", image: "" };
+    } else if ((candidate.name + " " + line).length <= 140) {
+      candidate.name = candidate.name + " " + line;
+    }
+  }
+  flush();
+  // Dedupe (overlapping screenshots repeat cards), keep first.
+  const seen = new Set();
+  return found.filter((it) => {
+    const key = it.name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 200);
+}
+// END OCR PARSER
+
+let babylistShotRows = [];
+function renderBabylistShotRows() {
+  const el = $("babylistShotRows");
+  if (!el) return;
+  el.innerHTML = babylistShotRows.map((row, i) => `
+    <div class="shot-row">
+      <label>Item name
+        <input type="text" data-shot="${i}" data-field="name" value="${esc(row.name)}" maxlength="160">
+      </label>
+      <label>Price $
+        <input type="number" data-shot="${i}" data-field="price" value="${row.price == null ? "" : esc(row.price)}" min="0" step="0.01">
+      </label>
+      <label>Qty
+        <input type="number" data-shot="${i}" data-field="qtyNeeded" value="${esc(row.qtyNeeded || 1)}" min="1" max="99" step="1">
+      </label>
+      <button class="btn btn-ghost btn-small" type="button" data-shot-remove="${i}" aria-label="Remove row">✕</button>
+      <div class="shot-links">
+        <label>Item link (optional)
+          <input type="url" data-shot="${i}" data-field="url" value="${esc(row.url || "")}" placeholder="Blank = your Babylist list link">
+        </label>
+        <label>Image link (optional)
+          <input type="url" data-shot="${i}" data-field="image" value="${esc(row.image || "")}" placeholder="https://…">
+        </label>
+      </div>
+    </div>`).join("");
+  $("babylistImportBtn").disabled = babylistShotRows.length === 0;
+}
+function collectBabylistShotRows() {
+  document.querySelectorAll("[data-shot]").forEach((input) => {
+    const row = babylistShotRows[Number(input.getAttribute("data-shot"))];
+    if (!row) return;
+    const field = input.getAttribute("data-field");
+    row[field] = field === "price" || field === "qtyNeeded"
+      ? (input.value === "" ? null : Number(input.value))
+      : input.value.trim();
+  });
+  return babylistShotRows.filter((r) => r.name && r.name.trim());
+}
+let tesseractLoad = null;
+function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (!tesseractLoad) {
+    tesseractLoad = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+      script.onload = () => window.Tesseract ? resolve(window.Tesseract) : reject(new Error("reader failed to load"));
+      script.onerror = () => reject(new Error("reader failed to download — check your connection and try again"));
+      document.head.appendChild(script);
     });
-    if (doPreview) {
-      babylistPastePreviewedFor = data.count ? paste : "";
-      resultsEl.innerHTML = data.count
-        ? `<p>Found <strong>${data.count} item${data.count === 1 ? "" : "s"}</strong> in the paste:</p>` +
-          data.items.map((it) => `<p>• ${esc(it.name)}${it.price != null ? ` — $${Number(it.price).toFixed(2)}` : ""}${it.qtyNeeded > 1 ? ` × ${it.qtyNeeded}` : ""}</p>`).join("") +
-          `<p>Press <strong>Import pasted items</strong> to confirm. This replaces your previously imported Babylist items.</p>`
-        : "<p>⚠️ No Babylist items found in that paste — nothing was changed. Copy the whole registry page (items visible) and try again.</p>";
-      return;
+  }
+  return tesseractLoad;
+}
+// Upscale + grayscale: OCR reads phone screenshots far better this way.
+async function prepareShotForOcr(file) {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(2, Math.max(1, 1500 / bitmap.width));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.filter = "grayscale(1) contrast(1.15)";
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  } catch (e) {
+    return file; // OCR the original if preprocessing isn't available
+  }
+}
+async function readBabylistScreenshots() {
+  const resultsEl = $("babylistImportResults");
+  const files = [...($("babylistShots").files || [])];
+  resultsEl.hidden = false;
+  if (!files.length) {
+    resultsEl.innerHTML = "<p>Choose your Babylist screenshot(s) first — screenshot your Babylist list on your phone, then upload them here.</p>";
+    return;
+  }
+  const btn = $("babylistReadBtn");
+  btn.disabled = true;
+  try {
+    resultsEl.innerHTML = "<p>Loading the screenshot reader… (first time only)</p>";
+    const Tesseract = await loadTesseract();
+    const worker = await Tesseract.createWorker("eng", 1, {
+      logger: (m) => {
+        if (m.status === "recognizing text") {
+          resultsEl.innerHTML = `<p>Reading screenshots… ${Math.round(m.progress * 100)}%</p>`;
+        }
+      },
+    });
+    const all = [];
+    try {
+      for (let i = 0; i < files.length; i++) {
+        resultsEl.innerHTML = `<p>Reading screenshot ${i + 1} of ${files.length}…</p>`;
+        const image = await prepareShotForOcr(files[i]);
+        const { data } = await worker.recognize(image);
+        all.push(...parseBabylistOcrText(data.text));
+      }
+    } finally {
+      await worker.terminate();
     }
-    state = data.state;
-    dirty = false;
-    editorsStale = true;
-    babylistPastePreviewedFor = "";
-    render();
-    $("babylistImportResults").hidden = false;
-    $("babylistImportResults").innerHTML =
-      `<p>✅ Imported <strong>${data.count} Babylist item${data.count === 1 ? "" : "s"}</strong> ` +
-      `(${data.added} new, ${data.updated} updated${data.removed ? `, ${data.removed} removed` : ""}` +
-      `${data.keptPurchased ? `, ${data.keptPurchased} purchased kept` : ""}).</p>`;
-    toast("Babylist items imported ✓");
+    const seen = new Set();
+    babylistShotRows = all.filter((it) => {
+      const key = it.name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    renderBabylistShotRows();
+    resultsEl.innerHTML = babylistShotRows.length
+      ? `<p>Found <strong>${babylistShotRows.length} item${babylistShotRows.length === 1 ? "" : "s"}</strong>. Check each row below, fix anything misread, then press <strong>Import these Babylist items</strong>.</p>`
+      : "<p>⚠️ No items could be read from those screenshots — nothing was changed. Make sure the item names and prices are clearly visible (zoom in on Babylist before screenshotting helps), or use <strong>+ Add a row</strong> and type the item in.</p>";
   } catch (err) {
-    resultsEl.innerHTML = `<p>⚠️ Import failed: ${esc(err.message)} Existing items were left untouched.</p>`;
+    resultsEl.innerHTML = `<p>⚠️ Reading failed: ${esc(err.message)}. Nothing was changed — try again, or use <strong>+ Add a row</strong>.</p>`;
   } finally {
     btn.disabled = false;
+  }
+}
+async function importBabylistShotRows() {
+  const resultsEl = $("babylistImportResults");
+  const rows = collectBabylistShotRows();
+  resultsEl.hidden = false;
+  if (!rows.length) {
+    resultsEl.innerHTML = "<p>No rows to import — read screenshots first, or add a row.</p>";
+    return;
+  }
+  const items = rows.map((r) => ({
+    name: r.name, price: r.price, qtyNeeded: r.qtyNeeded || 1,
+    url: r.url || "", image: r.image || "", preserveTitle: true,
+  }));
+  const btn = $("babylistImportBtn");
+  btn.disabled = true;
+  try {
+    if (localMode) {
+      // Local preview: same merge rules, applied to this browser's copy.
+      const purchasedIds = new Set((curList().purchases || []).map((p) => p.itemId));
+      const kept = curList().items.filter((it) =>
+        it.store !== "babylist" || it.source !== "imported" || purchasedIds.has(it.id));
+      const guest = (registryFor("babylist") || {}).guestUrl || "";
+      curList().items = kept.concat(items.map((it, i) => ({
+        id: `bl-shot-${Date.now().toString(36)}-${i}`, name: it.name, store: "babylist",
+        category: "Other", categoryManual: false, priority: "medium",
+        qtyNeeded: it.qtyNeeded, price: it.price, url: it.url || guest,
+        buyUrl: "", image: it.image, note: "", source: "imported",
+      })));
+      if (!(await saveAdmin({ quiet: true }))) throw new Error("could not save");
+    } else {
+      if (!(await saveAdmin({ quiet: true }))) {
+        resultsEl.innerHTML = "<p>Fix the registry links above, then import again.</p>";
+        return;
+      }
+      const data = await api("/admin/import-babylist", {
+        method: "POST", admin: true, body: JSON.stringify({ items }),
+      });
+      state = data.state;
+      dirty = false;
+      editorsStale = true;
+      render();
+      $("babylistImportResults").hidden = false;
+      $("babylistImportResults").innerHTML =
+        `<p>✅ Imported <strong>${data.count} Babylist item${data.count === 1 ? "" : "s"}</strong> ` +
+        `(${data.added} new, ${data.updated} updated${data.removed ? `, ${data.removed} removed` : ""}` +
+        `${data.keptPurchased ? `, ${data.keptPurchased} purchased kept` : ""}).</p>`;
+      babylistShotRows = [];
+      renderBabylistShotRows();
+      toast("Babylist items imported ✓");
+      return;
+    }
+    babylistShotRows = [];
+    renderBabylistShotRows();
+    resultsEl.innerHTML = `<p>✅ Imported <strong>${items.length} Babylist item${items.length === 1 ? "" : "s"}</strong> (local preview).</p>`;
+    toast("Babylist items imported ✓");
+  } catch (err) {
+    resultsEl.innerHTML = `<p>⚠️ Import failed: ${esc(err.message)}. Existing items were left untouched.</p>`;
+  } finally {
+    btn.disabled = babylistShotRows.length === 0;
   }
 }
 
@@ -1274,23 +1384,22 @@ document.addEventListener("DOMContentLoaded", async () => {
     $(id).addEventListener("input", markDirty);
   });
   $("registryEditors").addEventListener("input", markDirty);
-  $("babylistBookmarklet").addEventListener("click", (e) => {
-    e.preventDefault();
-    toast("Drag that button to your bookmarks bar, then click it on your Babylist registry page.");
+  $("babylistReadBtn").addEventListener("click", readBabylistScreenshots);
+  $("babylistImportBtn").addEventListener("click", importBabylistShotRows);
+  $("babylistAddRowBtn").addEventListener("click", () => {
+    collectBabylistShotRows();
+    babylistShotRows.push({ name: "", price: null, qtyNeeded: 1, url: "", image: "" });
+    renderBabylistShotRows();
+    const inputs = document.querySelectorAll('[data-field="name"]');
+    if (inputs.length) inputs[inputs.length - 1].focus();
   });
-  $("copyBookmarkletBtn").addEventListener("click", async () => {
-    const code = $("babylistBookmarkletCode");
-    try {
-      await navigator.clipboard.writeText(code.value);
-      toast("Bookmarklet code copied ✓");
-    } catch (err) {
-      code.select();
-      toast("Copy the selected bookmarklet code.");
-    }
+  $("babylistShotRows").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-shot-remove]");
+    if (!btn) return;
+    collectBabylistShotRows();
+    babylistShotRows.splice(Number(btn.getAttribute("data-shot-remove")), 1);
+    renderBabylistShotRows();
   });
-  $("babylistPastePreviewBtn").addEventListener("click", () => babylistPasteAction(true));
-  $("babylistPasteImportBtn").addEventListener("click", () => babylistPasteAction(false));
-  $("babylistPaste").addEventListener("input", () => { babylistPastePreviewedFor = ""; });
   $("imageEditors").addEventListener("change", (e) => {
     const input = e.target.closest("[data-image-upload]");
     if (input && input.files && input.files[0]) uploadImage(input.getAttribute("data-image-upload"), input.files[0]);

@@ -54,7 +54,7 @@
         <button id="logoutBtn" class="btn btn-ghost btn-small" type="button">Log out</button>
       </div>
     </div>
-    <p class="admin-hint">You're editing YOUR page only — nothing here changes the other person's list, tab, text, images, or items. Rename it above, edit its registry links, items, and page text below, then press <strong>Save changes</strong>. <strong>Sync items from registries</strong> saves first, then pulls items automatically from each saved public registry link (best-effort per store — stores may block it, and Babylist almost always does, so use <strong>Import from Babylist</strong> below for Babylist; manual items and purchases are always preserved). Guests only ever see the public list — never buyer names or editing controls.</p>
+    <p class="admin-hint">You're editing YOUR page only — nothing here changes the other person's list, tab, text, images, or items. Rename it above, edit its registry links, items, and page text below, then press <strong>Save changes</strong>. <strong>Sync items from registries</strong> saves first, then pulls Amazon, Target, and Walmart items automatically from their saved public registry links (best-effort per store — stores may block it; manual items and purchases are always preserved). Babylist items come in one way only: <strong>Add Babylist items from screenshots</strong> below. Guests only ever see the public list — never buyer names or editing controls.</p>
     <div id="syncResults" class="sync-results" hidden></div>
     <div class="admin-grid">
       <label>Your list name (big tab label)
@@ -104,27 +104,23 @@
     <div id="imageEditors" class="image-editors"></div>
     <h3>Registry links</h3>
     <div id="registryEditors" class="admin-grid"></div>
-    <h3>Import from Babylist</h3>
-    <p class="admin-hint">Babylist blocks this site's server from reading registries (even public ones that load fine for you), so Babylist items import from <strong>your own browser</strong> instead. Importing replaces your previously imported Babylist items; manual items, purchases, and your edits are preserved. Nothing is changed if no items are found.</p>
+    <h3>Add Babylist items from screenshots</h3>
+    <p class="admin-hint">Babylist blocks this site from reading registries, so this is the one way Babylist items get in: <strong>screenshot your Babylist list on your phone</strong> (scroll and take as many as you need), upload the screenshots here, and the site reads the item names and prices off them. Check the rows, fix anything it misread, then import. Importing replaces your previously imported Babylist items; manual items, purchases, and your edits are preserved. Nothing changes if no items are found.</p>
     <div class="babylist-import">
-      <p><strong>Desktop (bookmarklet):</strong></p>
       <ol class="import-steps">
-        <li>Drag this button to your bookmarks bar: <a id="babylistBookmarklet" class="btn btn-secondary btn-small" href="#">🍯 Import Babylist items</a></li>
-        <li>Open your Babylist registry page and scroll so all items load.</li>
-        <li>Click the bookmark, enter your admin password when asked — done. Repeat any time your Babylist list changes.</li>
+        <li>Open your Babylist registry and screenshot the items (one screenshot per screenful).</li>
+        <li>Upload the screenshot(s) below and press <strong>Read screenshots</strong>. First time takes a little longer while the reader downloads.</li>
+        <li>Check each row — fix any name or price it misread — then press <strong>Import these Babylist items</strong>.</li>
       </ol>
-      <label>Bookmarklet code (if dragging doesn't work, copy this as a new bookmark's address — desktop Chrome is easiest)
-        <textarea id="babylistBookmarkletCode" rows="3" readonly></textarea>
-      </label>
-      <button id="copyBookmarkletBtn" class="btn btn-ghost btn-small" type="button">Copy bookmarklet code</button>
-      <p><strong>Phone (paste):</strong> open your Babylist registry, select all and copy the page, then paste it here.</p>
-      <label>Paste Babylist page
-        <textarea id="babylistPaste" rows="6" placeholder="Paste the copied Babylist registry page here…"></textarea>
+      <label>Babylist screenshots
+        <input id="babylistShots" type="file" accept="image/*" multiple>
       </label>
       <div class="import-actions">
-        <button id="babylistPastePreviewBtn" class="btn btn-secondary btn-small" type="button">Preview paste</button>
-        <button id="babylistPasteImportBtn" class="btn btn-primary btn-small" type="button">Import pasted items</button>
+        <button id="babylistReadBtn" class="btn btn-secondary btn-small" type="button">Read screenshots</button>
+        <button id="babylistAddRowBtn" class="btn btn-ghost btn-small" type="button">+ Add a row</button>
+        <button id="babylistImportBtn" class="btn btn-primary btn-small" type="button" disabled>Import these Babylist items</button>
       </div>
+      <div id="babylistShotRows"></div>
       <div id="babylistImportResults" class="sync-results" hidden></div>
     </div>
   </section>
