@@ -910,11 +910,15 @@ export function normalizeBabylistImport(rawItems, baseUrl = "https://my.babylist
       preserveTitle: raw.preserveTitle === true,
     });
     if (!item) continue;
+    // Cropped screenshot photo (data URL) rides along for the API layer
+    // to store; it is never persisted in state as-is.
+    if (typeof raw.imageData === "string" && raw.imageData) item.imageData = raw.imageData;
     const key = normalizeItemUrl(item.url) || normalizeTitle(item.name);
     const kept = seen.get(key);
     if (kept) {
       if (kept.price === null && item.price !== null) kept.price = item.price;
       if (!kept.image && item.image) kept.image = item.image;
+      if (!kept.imageData && item.imageData) kept.imageData = item.imageData;
       if (!kept.url && item.url) kept.url = item.url;
       if (!kept.buyUrl && item.buyUrl) kept.buyUrl = item.buyUrl;
       if (item.qtyNeeded > kept.qtyNeeded) kept.qtyNeeded = item.qtyNeeded;
@@ -1083,7 +1087,7 @@ export function blockedError(store, detail = "") {
     return `Target blocked the sync request${suffix} — Target loads registry items through its app API and rejected that request from this server. Your list may still be public (if the link loads in an incognito/private window with no login, it is); this is not a login problem. Try Sync again later, or add Target items manually.`;
   }
   if (store === "babylist") {
-    return `Babylist blocks server fetches${suffix} — add Babylist items from screenshots in the admin panel instead.`;
+    return `Babylist blocks server fetches${suffix} — add Babylist items with the Nyx button or from screenshots in the admin panel instead.`;
   }
   return `${label} blocked the automatic fetch${suffix}. Your list may still be public — this is the store blocking server fetches. Try the Share/guest-view link in both link boxes, or add items manually.`;
 }

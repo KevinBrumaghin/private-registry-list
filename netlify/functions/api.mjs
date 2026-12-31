@@ -17,12 +17,15 @@
 //   GET    /api/image/:list/:slot  public custom decoration image
 //   POST   /api/admin/image/:list/:slot   admin (own list) upload PNG/JPG/WebP <=2MB
 //   DELETE /api/admin/image/:list/:slot   admin (own list) remove image
+//   GET    /api/item-image/:list/:itemId  public item photo cropped from
+//          a Babylist screenshot import (stored in Blobs under
+//          item-images/<list>/<itemId>; item.image points here)
 //
 // Admin auth: the ADMIN_PASSWORD environment variable, compared server-side.
 // If it is not set, admin access is disabled. No password lives in this repo.
 
 import { getStore } from "@netlify/blobs";
-import { timingSafeEqual } from "node:crypto";
+import { timingSafeEqual, createHash } from "node:crypto";
 import {
   syncRegistries, validateGuestUrl,
   normalizeBabylistImport, importBabylistIntoList,
@@ -308,9 +311,12 @@ function adminAuthError(auth) {
   };
 }
 
+const ITEM_IMAGE_PATH = /^\/api\/item-image\/(list1|list2)\/[A-Za-z0-9_-]+(\?v=[A-Za-z0-9_-]+)?$/;
 function cleanUrl(value) {
   const url = String(value || "").trim();
   if (!url) return "";
+  // Stored screenshot-crop photos live on this site.
+  if (ITEM_IMAGE_PATH.test(url)) return url;
   try {
     const parsed = new URL(url);
     return parsed.protocol === "http:" || parsed.protocol === "https:" ? url : null;
@@ -396,6 +402,40 @@ export function sniffImageType(bytes) {
   return "";
 }
 
+// Cropped screenshot photo sent with a Babylist import row: a small
+// JPEG/PNG/WebP data URL from the admin's browser. Returns
+// { bytes, contentType, version } or null when absent/invalid/oversize
+// (a bad crop never blocks the import — the item just keeps its
+// existing image, if any).
+const MAX_ITEM_IMAGE_BYTES = 200 * 1024;
+function decodeItemImageData(value) {
+  if (typeof value !== "string" || value.length > 400000) return null;
+  const match = value.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return null;
+  let bytes;
+  try { bytes = Buffer.from(match[2], "base64"); } catch { return null; }
+  if (!bytes.length || bytes.length > MAX_ITEM_IMAGE_BYTES) return null;
+  const contentType = sniffImageType(bytes);
+  if (!contentType) return null;
+  return {
+    bytes,
+    contentType,
+    version: createHash("sha256").update(bytes).digest("hex").slice(0, 12),
+  };
+}
+function itemImageKey(listId, itemId) {
+  return `item-images/${listId}/${itemId}`;
+}
+// Best-effort: delete stored crops for items that no longer exist.
+async function cleanupItemImages(listId, beforeItems, afterItems) {
+  const afterIds = new Set((afterItems || []).map((it) => it.id));
+  for (const it of beforeItems || []) {
+    if (!afterIds.has(it.id) && ITEM_IMAGE_PATH.test(it.image || "")) {
+      try { await blobStore().delete(itemImageKey(listId, it.id)); } catch { /* best-effort */ }
+    }
+  }
+}
+
 export default async (req) => {
   const url = new URL(req.url);
   // Accept both /api/<route> (redirect) and /.netlify/functions/api/<route>.
@@ -469,8 +509,10 @@ export default async (req) => {
       // list.images is server-managed via the image routes; a state save
       // must never wipe or spoof uploaded-image metadata.
       list.registries = clean.registries;
+      const beforeItems = list.items;
       list.items = clean.items;
       await saveState(state);
+      await cleanupItemImages(auth.listId, beforeItems, list.items);
       return json({ ok: true, adminListId: auth.listId, state: adminState(state, auth.listId) });
     }
 
@@ -507,8 +549,21 @@ export default async (req) => {
             "Check the item names are filled in, then import again.",
         }, 400);
       }
+      const beforeItems = list.items;
       const result = importBabylistIntoList(list, imported);
+      // Store cropped screenshot photos (if any) and point each item's
+      // image at the stored copy so guests see the thumbnail. Items
+      // without a new crop keep whatever image the merge preserved.
+      for (const item of list.items) {
+        const crop = decodeItemImageData(item.imageData);
+        delete item.imageData;
+        if (!crop) continue;
+        await blobStore().set(itemImageKey(auth.listId, item.id),
+          crop.bytes.buffer.slice(crop.bytes.byteOffset, crop.bytes.byteOffset + crop.bytes.byteLength));
+        item.image = `/api/item-image/${auth.listId}/${item.id}?v=${crop.version}`;
+      }
       await saveState(state);
+      await cleanupItemImages(auth.listId, beforeItems, list.items);
       return json({
         ok: true,
         adminListId: auth.listId,
@@ -548,6 +603,22 @@ export default async (req) => {
         status: 200,
         headers: {
           "content-type": meta.contentType || "image/png",
+          "cache-control": "public, max-age=31536000, immutable",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    }
+
+    const itemImageMatch = route.match(/^\/item-image\/(list1|list2)\/([A-Za-z0-9_-]+)$/);
+    if (itemImageMatch && method === "GET") {
+      const [, listId, itemId] = itemImageMatch;
+      const bytes = await blobStore().get(itemImageKey(listId, itemId),
+        { type: "arrayBuffer", consistency: "strong" });
+      if (!bytes) return json({ error: "Image not found." }, 404);
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          "content-type": sniffImageType(new Uint8Array(bytes)) || "image/jpeg",
           "cache-control": "public, max-age=31536000, immutable",
           "x-content-type-options": "nosniff",
         },

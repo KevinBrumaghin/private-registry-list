@@ -105,7 +105,7 @@ site never wipes the list.
 - **Babylist is not synced.** Babylist bot-blocks server fetches (403
   from datacenter IPs, homepage included) even for public lists that load
   fine in incognito, so Sync skips Babylist entirely. Babylist items come
-  in via screenshot import (next section) or a Nyx import link. Paste the Share
+  in via the one-tap Nyx button or screenshot import (next section). Paste the Share
   link (`my.babylist.com/<name>`) in the single Babylist guest-link box
   so buy buttons send guests to your Babylist list. **Amazon, Target, and
   Walmart often block fetches from server/datacenter IPs** (like Netlify's)
@@ -126,19 +126,36 @@ site never wipes the list.
   stores. **Manual add/edit remains the fallback** for anything sync misses,
   and prices/quantities only appear when the registry page exposes them.
 
-### Add Babylist items from screenshots
-Babylist blocks this site's server from reading registries, so this is
-the way Babylist items get in — it works on your phone:
+### Add Babylist items (Nyx button or screenshots)
+Babylist blocks this site's server from reading registries, so Babylist
+items get in one of two ways — both include the item photo:
+
+**One tap (Nyx read it for you):** ask Nyx to refresh Babylist. Nyx's
+browser can read your public Babylist registry, so Nyx updates
+`nyx-babylist-import.js` in this repo with the items found (keyed by
+list — `list1` / `list2`, each with `updatedAt` and `items` of
+`{name, price, qty, category, image, url}`, https links only), pushes,
+and Netlify redeploys. Then in admin, **Add Babylist items** →
+**🍯 Import N Babylist items Nyx found** → confirm → done. No link to
+copy, paste, or append. The button only ever shows/imports your own
+list's items, says when you're already up to date, and is disabled with
+a note when Nyx hasn't read that list yet.
+
+**From screenshots (works on your phone):**
 
 1. Open your Babylist registry and **screenshot the items** (scroll and
    take one screenshot per screenful; zooming in helps it read clearly).
-2. In admin, **Add Babylist items from screenshots** → upload the
-   screenshot(s) → **Read screenshots**. The reader (Tesseract.js OCR)
-   downloads once, then runs on your device — screenshots are never
-   uploaded anywhere.
-3. Check the rows it found, fix any name/price it misread (item link and
-   image link are optional — blank link sends guests to your Babylist
-   list), then **Import these Babylist items**. Repeat whenever your
+2. In admin, **Add Babylist items** → upload the screenshot(s) →
+   **Read screenshots**. The reader (Tesseract.js OCR) downloads once,
+   then runs on your device — screenshots are never uploaded anywhere.
+   Each item's **product photo is cropped from the screenshot**
+   automatically and shown in its row.
+3. Check the rows it found, fix any name/price it misread, remove or
+   replace a photo if needed (item link and image link are optional —
+   blank link sends guests to your Babylist list), then **Import these
+   Babylist items**. Cropped photos are stored on the site (small JPEGs
+   in Netlify Blobs, served at `/api/item-image/<list>/<item-id>`) so
+   guests see the thumbnail on the item card. Repeat whenever your
    Babylist list changes; overlapping screenshots are deduped.
 
 Your admin password decides which list receives the items — each admin

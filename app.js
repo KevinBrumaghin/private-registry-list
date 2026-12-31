@@ -136,7 +136,13 @@ function esc(value) {
 }
 function safeUrl(value) {
   const url = String(value || "").trim();
-  return /^https?:\/\//i.test(url) ? url : "";
+  if (/^https?:\/\//i.test(url)) return url;
+  // Item photos cropped from Babylist screenshots are stored on this
+  // site and served from /api/item-image/<list>/<item-id>.
+  if (/^\/api\/item-image\/(list1|list2)\/[A-Za-z0-9_-]+(\?v=[A-Za-z0-9_-]+)?$/.test(url)) return url;
+  // Localhost preview keeps cropped photos as data URLs.
+  if (isLocalHost && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(url)) return url;
+  return "";
 }
 function toast(message) {
   const el = $("toast");
@@ -526,6 +532,7 @@ function renderAdminEditors() {
         ? `Last synced ${esc(new Date(r.lastSyncedAt).toLocaleString())}${r.lastSyncCount != null ? ` · ${r.lastSyncCount} items` : ""}`
         : "Not synced yet"}${r.lastSyncError ? `<br><span class="sync-error">Last sync: ${esc(r.lastSyncError)}</span>` : ""}</span>
     </div>`).join("");
+  renderNyxImportButton();
 }
 function renderImageEditors() {
   const el = $("imageEditors");
@@ -700,7 +707,7 @@ async function saveAdmin(options = {}) {
   collectAdminEdits();
   const STORE_DOMAINS = { babylist: "babylist.com", amazon: "amazon.com", target: "target.com", walmart: "walmart.com" };
   for (const r of curList().registries) {
-    if (r.url && !safeUrl(r.url)) {
+    if (r.url && !/^https?:\/\//i.test(r.url)) {
       toast(`The ${r.name} sync link must start with https://`);
       return false;
     }
@@ -828,15 +835,34 @@ async function syncFromRegistries() {
    leave the browser) reads names/prices into editable rows. The admin
    confirms/corrects rows before anything imports. */
 // BEGIN OCR PARSER (extracted by tests)
-function parseBabylistOcrText(text) {
+// Lines may carry OCR bounding boxes ({text, bbox:{x0,y0,x1,y1}} in
+// screenshot pixels); each found item keeps the union box of its text
+// lines as _bbox so the product photo next to/above the text can be
+// cropped from the same screenshot.
+function parseBabylistOcrLines(inputLines) {
   const JUNK = /^(i purchased this|purchased this|add to cart|add to registry|buy now|view( item| details)?|reserve( gift)?|group gift|cash fund|most wanted|still needed|quantity|qty|share|print|filter|sort( by)?|all gifts|gift list|registry|baby registry|babylist|babylist shop|amazon|target|walmart|etsy|feeding|diapering|diapers( &| and)? wipes|clothing|nursery|gear|bath( &| and)? health|toys( &| and)? books|sleep|essentials|health|play|strollers( &| and)? car seats|home|search|sign in|log in|menu|back|done|next|see all|view all|gift tracker|checklist)$/i;
   const found = [];
   let candidate = null;
+  let lastJunkBox = null; // brand line above a title (e.g. "Babylist")
   const flush = () => {
     if (candidate && candidate.name && candidate.price !== null) found.push(candidate);
     candidate = null;
   };
-  for (const rawLine of String(text || "").split(/\r?\n/)) {
+  const touch = (bbox) => {
+    if (!candidate || !bbox) return;
+    // Text column left edge: OCR sometimes merges packaging text inside
+    // the photo into a title line, stretching its box left into the
+    // photo. The rightmost title-line left edge is the real column.
+    candidate._left = Math.max(candidate._left || 0, bbox.x0);
+    const b = candidate._bbox;
+    candidate._bbox = b ? {
+      x0: Math.min(b.x0, bbox.x0), y0: Math.min(b.y0, bbox.y0),
+      x1: Math.max(b.x1, bbox.x1), y1: Math.max(b.y1, bbox.y1),
+    } : { ...bbox };
+  };
+  for (const inputLine of Array.isArray(inputLines) ? inputLines : []) {
+    const rawLine = typeof inputLine === "string" ? inputLine : (inputLine && inputLine.text) || "";
+    const bbox = inputLine && typeof inputLine === "object" ? inputLine.bbox : null;
     let line = rawLine.replace(/\s+/g, " ").trim().replace(/^[-•*|]+\s*/, "").replace(/[|]+$/, "").trim();
     if (!line) continue;
     if (/^(all\s+)?purchased(\s+gifts)?$/i.test(line)) break;
@@ -850,13 +876,14 @@ function parseBabylistOcrText(text) {
     const needs = line.match(/(?:still\s+)?needs?\s*:?\s*(\d{1,2})\b/i);
     const prices = [...line.matchAll(/\$\s?(\d{1,4}(?:,\d{3})*(?:\.\d{2})?)/g)];
     if (needs && line.length < 40 && !prices.length) {
-      if (candidate) candidate.qtyNeeded = Number(needs[1]);
+      if (candidate) { candidate.qtyNeeded = Number(needs[1]); }
       continue;
     }
     if (prices.length) {
       const before = line.slice(0, prices[0].index).replace(/[\s:·|-]+$/, "").trim();
       if (!candidate && before && !JUNK.test(before)) {
         candidate = { name: before, price: null, qtyNeeded: 1, url: "", image: "" };
+        if (lastJunkBox && bbox && bbox.y0 - lastJunkBox.y1 < 160) candidate._left = lastJunkBox.x0;
       }
       if (candidate && candidate.price === null) {
         candidate.price = Number(prices[0][1].replace(/,/g, ""));
@@ -865,7 +892,10 @@ function parseBabylistOcrText(text) {
       // A second price on the card is the "was" price — ignore it.
       continue;
     }
-    if (JUNK.test(line) || line.length < 3 || !/[a-z]/i.test(line)) continue;
+    if (JUNK.test(line) || line.length < 3 || !/[a-z]/i.test(line)) {
+      if (bbox && JUNK.test(line)) lastJunkBox = bbox;
+      continue;
+    }
     if (/^(needs?|purchased|quantity|was|now|sale|save)\b/i.test(line)) continue;
     if (/^\$/.test(line)) continue;
     // Title line. After a priced card this starts the next card; before
@@ -873,8 +903,11 @@ function parseBabylistOcrText(text) {
     if (candidate && candidate.price !== null) flush();
     if (!candidate) {
       candidate = { name: line, price: null, qtyNeeded: 1, url: "", image: "" };
+      if (lastJunkBox && bbox && bbox.y0 - lastJunkBox.y1 < 160) candidate._left = lastJunkBox.x0;
+      touch(bbox);
     } else if ((candidate.name + " " + line).length <= 140) {
       candidate.name = candidate.name + " " + line;
+      touch(bbox);
     }
   }
   flush();
@@ -888,6 +921,170 @@ function parseBabylistOcrText(text) {
   }).slice(0, 200);
 }
 // END OCR PARSER
+function parseBabylistOcrText(text) {
+  return parseBabylistOcrLines(String(text || "").split(/\r?\n/));
+}
+
+/* Product-photo regions in a screenshot: solid blocks of non-white
+   pixels (a photo or its placeholder tile). Text strokes and the wide
+   "I purchased this" buttons are filtered out by shape. Works on the
+   original screenshot canvas; returns boxes in screenshot pixels. */
+function findPhotoRegions(canvas) {
+  const W = canvas.width, H = canvas.height;
+  if (!W || !H) return [];
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  let data;
+  try { data = ctx.getImageData(0, 0, W, H).data; } catch (e) { return []; }
+  const CELL = Math.max(6, Math.round(W / 140));
+  const cols = Math.ceil(W / CELL), rows = Math.ceil(H / CELL);
+  const filled = new Uint8Array(cols * rows);
+  for (let cy = 0; cy < rows; cy++) {
+    for (let cx = 0; cx < cols; cx++) {
+      let nonWhite = 0, total = 0;
+      for (let y = cy * CELL; y < Math.min(H, (cy + 1) * CELL); y += 2) {
+        for (let x = cx * CELL; x < Math.min(W, (cx + 1) * CELL); x += 2) {
+          const i = (y * W + x) * 4;
+          total++;
+          // Near-white / page background doesn't count; product photos
+          // and their tiles are visibly darker or more saturated.
+          if (data[i] < 238 || data[i + 1] < 238 || data[i + 2] < 232) nonWhite++;
+        }
+      }
+      if (total && nonWhite / total > 0.55) filled[cy * cols + cx] = 1;
+    }
+  }
+  const seen = new Uint8Array(cols * rows);
+  const regions = [];
+  for (let start = 0; start < filled.length; start++) {
+    if (!filled[start] || seen[start]) continue;
+    const stack = [start];
+    seen[start] = 1;
+    let minCx = cols, maxCx = 0, minCy = rows, maxCy = 0, cells = 0;
+    while (stack.length) {
+      const cur = stack.pop();
+      const cx = cur % cols, cy = Math.floor(cur / cols);
+      cells++;
+      if (cx < minCx) minCx = cx;
+      if (cx > maxCx) maxCx = cx;
+      if (cy < minCy) minCy = cy;
+      if (cy > maxCy) maxCy = cy;
+      for (const [nx, ny] of [[cx + 1, cy], [cx - 1, cy], [cx, cy + 1], [cx, cy - 1]]) {
+        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+        const n = ny * cols + nx;
+        if (filled[n] && !seen[n]) { seen[n] = 1; stack.push(n); }
+      }
+    }
+    const box = {
+      x0: minCx * CELL, y0: minCy * CELL,
+      x1: Math.min(W, (maxCx + 1) * CELL), y1: Math.min(H, (maxCy + 1) * CELL),
+    };
+    const w = box.x1 - box.x0, h = box.y1 - box.y0;
+    const fillRatio = cells / Math.max(1, (maxCx - minCx + 1) * (maxCy - minCy + 1));
+    // A product photo: solid, roughly square-ish, not a full-width
+    // button/banner and not a thin text line.
+    if (w >= W * 0.12 && h >= W * 0.12 && w <= W * 0.72 &&
+        h / w >= 0.45 && h / w <= 2.2 && fillRatio >= 0.62) {
+      regions.push(box);
+    }
+  }
+  return regions;
+}
+// Nearest photo region for an item's text box: left of the text (list
+// layout) or above it (grid layout), with sensible overlap. Each region
+// is used at most once across rows from the same screenshot.
+function matchPhotoRegion(textBox, regions, used) {
+  if (!textBox) return null;
+  let best = null, bestScore = Infinity;
+  regions.forEach((r, i) => {
+    if (used.has(i)) return;
+    const vOverlap = Math.min(r.y1, textBox.y1) - Math.max(r.y0, textBox.y0);
+    const hOverlap = Math.min(r.x1, textBox.x1) - Math.max(r.x0, textBox.x0);
+    let score = null;
+    if (r.x1 <= textBox.x0 + 8 && vOverlap > (r.y1 - r.y0) * 0.3) {
+      score = (textBox.x0 - r.x1) + Math.abs((r.y0 + r.y1) / 2 - (textBox.y0 + textBox.y1) / 2) * 0.5;
+    } else if (r.y1 <= textBox.y0 + 8 && hOverlap > (r.x1 - r.x0) * 0.3) {
+      score = (textBox.y0 - r.y1) + Math.abs((r.x0 + r.x1) / 2 - (textBox.x0 + textBox.x1) / 2) * 0.5;
+    }
+    if (score !== null && score < bestScore) { bestScore = score; best = i; }
+  });
+  if (best === null) return null;
+  used.add(best);
+  return regions[best];
+}
+// Fallback when no solid photo block is detected — white-background
+// product photos (very common on Babylist) are mostly white, so region
+// detection misses them. Babylist cards put the photo in a tile left of
+// the text (list layout) or above it (grid layout); crop that tile area
+// geometrically, but only keep it if it actually contains picture
+// content (not blank page, not the green button).
+function geometricPhotoBox(canvas, textBox, nextTextTop) {
+  const W = canvas.width, H = canvas.height;
+  let box = null;
+  if (textBox.x0 > W * 0.18) {
+    const x1 = textBox.x0 - W * 0.02;
+    const x0 = Math.max(W * 0.02, x1 - W * 0.26);
+    const w = x1 - x0;
+    const y0 = Math.max(0, textBox.y0 - w * 0.12);
+    box = { x0, y0, x1, y1: Math.min(H, y0 + w * 1.02) };
+  } else if (textBox.y0 > W * 0.2) {
+    const w = Math.min(W * 0.62, Math.max(textBox.x1 - textBox.x0, W * 0.4));
+    const cx = (textBox.x0 + textBox.x1) / 2;
+    const y1 = textBox.y0 - W * 0.015;
+    box = {
+      x0: Math.max(0, cx - w / 2), x1: Math.min(W, cx + w / 2),
+      y0: Math.max(0, y1 - w * 0.85), y1,
+    };
+  }
+  if (!box) return null;
+  if (nextTextTop && box.y1 > nextTextTop - 8) box.y1 = nextTextTop - 8;
+  if (box.x1 - box.x0 < 40 || box.y1 - box.y0 < 40) return null;
+  // Content check: enough non-white pixels, not dominated by one flat
+  // button color.
+  try {
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const data = ctx.getImageData(
+      Math.floor(box.x0), Math.floor(box.y0),
+      Math.floor(box.x1 - box.x0), Math.floor(box.y1 - box.y0)).data;
+    let nonWhite = 0, total = 0;
+    const colors = new Map();
+    for (let i = 0; i < data.length; i += 16) {
+      total++;
+      if (data[i] < 242 || data[i + 1] < 242 || data[i + 2] < 238) {
+        nonWhite++;
+        const key = (data[i] >> 5) + "," + (data[i + 1] >> 5) + "," + (data[i + 2] >> 5);
+        colors.set(key, (colors.get(key) || 0) + 1);
+      }
+    }
+    if (!total || nonWhite / total < 0.03) return null;
+    const dominant = Math.max(0, ...colors.values());
+    if (nonWhite && dominant / nonWhite > 0.92) return null;
+  } catch (e) {
+    return null;
+  }
+  return box;
+}
+// Crop a photo region to a small JPEG data URL (max 400px) for import.
+function cropPhotoDataUrl(canvas, box) {
+  try {
+    const pad = Math.round((box.x1 - box.x0) * 0.02);
+    const x = Math.max(0, box.x0 - pad), y = Math.max(0, box.y0 - pad);
+    const w = Math.min(canvas.width - x, box.x1 - box.x0 + pad * 2);
+    const h = Math.min(canvas.height - y, box.y1 - box.y0 + pad * 2);
+    if (w < 24 || h < 24) return "";
+    const scale = Math.min(1, 400 / Math.max(w, h));
+    const out = document.createElement("canvas");
+    out.width = Math.max(1, Math.round(w * scale));
+    out.height = Math.max(1, Math.round(h * scale));
+    const ctx = out.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(canvas, x, y, w, h, 0, 0, out.width, out.height);
+    const url = out.toDataURL("image/jpeg", 0.82);
+    return url.length <= 260000 ? url : "";
+  } catch (e) {
+    return "";
+  }
+}
 
 let babylistShotRows = [];
 function renderBabylistShotRows() {
@@ -895,6 +1092,19 @@ function renderBabylistShotRows() {
   if (!el) return;
   el.innerHTML = babylistShotRows.map((row, i) => `
     <div class="shot-row">
+      <div class="shot-photo">
+        ${row.imageData
+          ? `<img src="${esc(row.imageData)}" alt="Item photo from screenshot">`
+          : row.image
+            ? `<img src="${esc(row.image)}" alt="" onerror="this.remove()">`
+            : `<span>No photo</span>`}
+        <div class="shot-photo-actions">
+          <label class="btn btn-ghost btn-small">${row.imageData ? "Replace photo" : "Add photo"}
+            <input type="file" accept="image/*" data-shot-photo="${i}" hidden>
+          </label>
+          ${row.imageData ? `<button class="btn btn-ghost btn-small" type="button" data-shot-photo-remove="${i}">Remove</button>` : ""}
+        </div>
+      </div>
       <label>Item name
         <input type="text" data-shot="${i}" data-field="name" value="${esc(row.name)}" maxlength="160">
       </label>
@@ -942,9 +1152,15 @@ function loadTesseract() {
   return tesseractLoad;
 }
 // Upscale + grayscale: OCR reads phone screenshots far better this way.
+// Also keep the original-color canvas so product photos can be cropped
+// from the screenshot (OCR line boxes are scaled back to original pixels).
 async function prepareShotForOcr(file) {
   try {
     const bitmap = await createImageBitmap(file);
+    const original = document.createElement("canvas");
+    original.width = bitmap.width;
+    original.height = bitmap.height;
+    original.getContext("2d").drawImage(bitmap, 0, 0);
     const scale = Math.min(2, Math.max(1, 1500 / bitmap.width));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(bitmap.width * scale);
@@ -952,10 +1168,32 @@ async function prepareShotForOcr(file) {
     const ctx = canvas.getContext("2d");
     ctx.filter = "grayscale(1) contrast(1.15)";
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return canvas;
+    return { ocr: canvas, original, scale };
   } catch (e) {
-    return file; // OCR the original if preprocessing isn't available
+    return { ocr: file, original: null, scale: 1 }; // OCR the original
   }
+}
+// OCR lines with bounding boxes (Tesseract blocks), in OCR-canvas pixels.
+function ocrLinesWithBoxes(data) {
+  const lines = [];
+  for (const block of (data && data.blocks) || []) {
+    for (const para of block.paragraphs || []) {
+      for (const line of para.lines || []) {
+        if (line.text && line.text.trim() && line.bbox) {
+          lines.push({ text: line.text, bbox: line.bbox });
+        }
+      }
+    }
+  }
+  // Drop tiny text printed inside product photos (packaging labels) —
+  // it otherwise garbles item names. Real card text is far larger.
+  const heights = lines.map((l) => l.bbox.y1 - l.bbox.y0).sort((a, b) => a - b);
+  if (heights.length >= 4) {
+    const median = heights[Math.floor(heights.length / 2)];
+    return lines.filter((l) =>
+      (l.bbox.y1 - l.bbox.y0) >= median * 0.45 || /\$\s?\d/.test(l.text));
+  }
+  return lines;
 }
 async function readBabylistScreenshots() {
   const resultsEl = $("babylistImportResults");
@@ -981,9 +1219,32 @@ async function readBabylistScreenshots() {
     try {
       for (let i = 0; i < files.length; i++) {
         resultsEl.innerHTML = `<p>Reading screenshot ${i + 1} of ${files.length}…</p>`;
-        const image = await prepareShotForOcr(files[i]);
-        const { data } = await worker.recognize(image);
-        all.push(...parseBabylistOcrText(data.text));
+        const shot = await prepareShotForOcr(files[i]);
+        const { data } = await worker.recognize(shot.ocr, {}, { text: true, blocks: true });
+        const lines = ocrLinesWithBoxes(data);
+        const items = lines.length
+          ? parseBabylistOcrLines(lines)
+          : parseBabylistOcrText(data.text);
+        // Crop each item's product photo from the screenshot. A row
+        // whose photo can't be found imports without one — never blocks.
+        if (shot.original) {
+          const regions = findPhotoRegions(shot.original);
+          const used = new Set();
+          items.forEach((item, idx) => {
+            if (!item._bbox) return;
+            const textBox = {
+              x0: (item._left || item._bbox.x0) / shot.scale, y0: item._bbox.y0 / shot.scale,
+              x1: item._bbox.x1 / shot.scale, y1: item._bbox.y1 / shot.scale,
+            };
+            const next = items[idx + 1];
+            const nextTextTop = next && next._bbox ? next._bbox.y0 / shot.scale : null;
+            const region = matchPhotoRegion(textBox, regions, used) ||
+              geometricPhotoBox(shot.original, textBox, nextTextTop);
+            if (region) item.imageData = cropPhotoDataUrl(shot.original, region);
+          });
+        }
+        for (const item of items) { delete item._bbox; delete item._left; }
+        all.push(...items);
       }
     } finally {
       await worker.terminate();
@@ -1015,7 +1276,12 @@ async function importBabylistShotRows() {
   }
   const items = rows.map((r) => ({
     name: r.name, price: r.price, qtyNeeded: r.qtyNeeded || 1,
-    url: r.url || "", image: r.image || "", preserveTitle: true,
+    url: r.url || "", image: r.image || "",
+    // Cropped screenshot photo (small JPEG data URL); the server stores
+    // it and serves it back as the item's thumbnail. A typed image link
+    // wins over the crop.
+    imageData: r.image ? "" : (r.imageData || ""),
+    preserveTitle: true,
   }));
   const btn = $("babylistImportBtn");
   btn.disabled = true;
@@ -1030,7 +1296,7 @@ async function importBabylistShotRows() {
         id: `bl-shot-${Date.now().toString(36)}-${i}`, name: it.name, store: "babylist",
         category: "Other", categoryManual: false, priority: "medium",
         qtyNeeded: it.qtyNeeded, price: it.price, url: it.url || guest,
-        buyUrl: "", image: it.image, note: "", source: "imported",
+        buyUrl: "", image: it.image || it.imageData || "", note: "", source: "imported",
       })));
       if (!(await saveAdmin({ quiet: true }))) throw new Error("could not save");
     } else {
@@ -1109,12 +1375,19 @@ function decodeBabylistImportLink(encoded) {
   let payload;
   try { payload = JSON.parse(json); } catch { throw new Error("the link data could not be read"); }
   if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
-      payload.v !== 1 || payload.store !== "babylist" ||
-      !Array.isArray(payload.items) ||
-      payload.items.length < 1 || payload.items.length > IMPORT_LINK_MAX_ITEMS) {
+      payload.v !== 1 || payload.store !== "babylist") {
     throw new Error("the link does not contain a valid Babylist item list");
   }
-  return payload.items.map((raw) => {
+  return validateBabylistImportItems(payload.items);
+}
+// Shared by the import link and the one-tap Nyx button payload
+// (nyx-babylist-import.js). Throws with a plain-language reason.
+function validateBabylistImportItems(rawItems) {
+  if (!Array.isArray(rawItems) ||
+      rawItems.length < 1 || rawItems.length > IMPORT_LINK_MAX_ITEMS) {
+    throw new Error("the link does not contain a valid Babylist item list");
+  }
+  return rawItems.map((raw) => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       throw new Error("an item in the link is invalid");
     }
@@ -1177,7 +1450,7 @@ function showBabylistImportLink() {
     body.innerHTML =
       `<p>Nyx read these from your Babylist registry. Importing replaces your previously imported Babylist items; manual items, purchases, and your edits are preserved.</p>` +
       `<ul class="import-link-list">${items.map((it) => `
-        <li>${it.image ? `<img src="${esc(it.image)}" alt="" onerror="this.remove()">` : ""}
+        <li>${it.image ? `<img src="${esc(it.image)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
           <div><strong>${esc(it.name)}</strong>
           <div class="import-link-meta">${it.price == null ? "Price not listed" : "$" + it.price.toFixed(2)} · Qty ${it.qtyNeeded} · ${esc(it.category)}</div></div>
         </li>`).join("")}</ul>` +
@@ -1242,6 +1515,58 @@ async function confirmBabylistImportLink() {
     errorEl.hidden = false;
     btn.disabled = false;
   }
+}
+
+/* ---------- one-tap Nyx Babylist import ----------
+   Nyx reads the Babylist registry in-browser, updates
+   nyx-babylist-import.js in the repo, and Netlify redeploys. The admin
+   then taps one button here — no link to copy, paste, or append. The
+   payload is keyed by list, so each admin only ever sees/imports their
+   own list's items, through the same confirmation modal as the link. */
+function nyxBabylistPayload(listId) {
+  const all = window.NYX_BABYLIST_IMPORT;
+  const entry = all && typeof all === "object" ? all[listId] : null;
+  if (!entry || !Array.isArray(entry.items) || !entry.items.length) return null;
+  try {
+    return { updatedAt: entry.updatedAt || "", items: validateBabylistImportItems(entry.items) };
+  } catch (e) {
+    return null;
+  }
+}
+function nyxImportUpToDate(payload) {
+  const current = (curList().items || []).filter(
+    (it) => it.store === "babylist" && it.source === "imported");
+  if (current.length !== payload.items.length) return false;
+  const key = (name, price) =>
+    String(name).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + "|" +
+    (price == null ? "" : Number(price).toFixed(2));
+  const have = new Set(current.map((it) => key(it.name, it.price)));
+  return payload.items.every((it) => have.has(key(it.name, it.price)));
+}
+function renderNyxImportButton() {
+  const btn = $("nyxImportBtn");
+  const note = $("nyxImportNote");
+  if (!btn || !note) return;
+  const payload = canEdit() ? nyxBabylistPayload(adminListId) : null;
+  if (!payload) {
+    btn.disabled = true;
+    btn.textContent = "🍯 Import Babylist items Nyx found";
+    note.textContent = "Nyx hasn't read this list's Babylist registry yet — ask Nyx to refresh Babylist, or use screenshots below.";
+    return;
+  }
+  const count = payload.items.length;
+  btn.disabled = false;
+  btn.textContent = `🍯 Import ${count} Babylist item${count === 1 ? "" : "s"} Nyx found`;
+  const when = payload.updatedAt ? ` Nyx last read your Babylist list on ${payload.updatedAt}.` : "";
+  note.textContent = nyxImportUpToDate(payload)
+    ? `✅ Up to date — these ${count} item${count === 1 ? " is" : "s are"} already on your list.${when} You can re-import anyway.`
+    : `One tap — no link to copy or paste.${when}`;
+}
+function startNyxBabylistImport() {
+  const payload = nyxBabylistPayload(adminListId);
+  if (!payload) { renderNyxImportButton(); return; }
+  pendingImportLink = { items: payload.items, source: "nyx-button" };
+  showBabylistImportLink();
 }
 
 /* ---------- buy popup ---------- */
@@ -1575,6 +1900,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     $(id).addEventListener("input", markDirty);
   });
   $("registryEditors").addEventListener("input", markDirty);
+  $("nyxImportBtn").addEventListener("click", startNyxBabylistImport);
   $("babylistReadBtn").addEventListener("click", readBabylistScreenshots);
   $("babylistImportBtn").addEventListener("click", importBabylistShotRows);
   $("babylistAddRowBtn").addEventListener("click", () => {
@@ -1585,10 +1911,37 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (inputs.length) inputs[inputs.length - 1].focus();
   });
   $("babylistShotRows").addEventListener("click", (e) => {
+    const photoBtn = e.target.closest("[data-shot-photo-remove]");
+    if (photoBtn) {
+      collectBabylistShotRows();
+      const row = babylistShotRows[Number(photoBtn.getAttribute("data-shot-photo-remove"))];
+      if (row) row.imageData = "";
+      renderBabylistShotRows();
+      return;
+    }
     const btn = e.target.closest("[data-shot-remove]");
     if (!btn) return;
     collectBabylistShotRows();
     babylistShotRows.splice(Number(btn.getAttribute("data-shot-remove")), 1);
+    renderBabylistShotRows();
+  });
+  $("babylistShotRows").addEventListener("change", async (e) => {
+    const input = e.target.closest("[data-shot-photo]");
+    if (!input || !input.files || !input.files[0]) return;
+    collectBabylistShotRows();
+    const row = babylistShotRows[Number(input.getAttribute("data-shot-photo"))];
+    if (!row) return;
+    try {
+      const bitmap = await createImageBitmap(input.files[0]);
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      row.imageData = cropPhotoDataUrl(canvas, { x0: 0, y0: 0, x1: canvas.width, y1: canvas.height });
+      if (!row.imageData) toast("That photo couldn't be read — try a JPG or PNG.");
+    } catch (err) {
+      toast("That photo couldn't be read — try a JPG or PNG.");
+    }
     renderBabylistShotRows();
   });
   $("imageEditors").addEventListener("change", (e) => {
