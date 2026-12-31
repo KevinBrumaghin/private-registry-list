@@ -42,6 +42,10 @@ const IMAGE_SLOTS = [
 ];
 function defaultText(listId) {
   return {
+    tabSubtext: "Tap to view",
+    pageTitle: listId === "list1" ? "Kevin & Alexis's Baby Registry" : "Baby Registry",
+    dueDate: "2027-06-10",
+    showerDate: "2027-04-10",
     subtitle: "",
     welcome: listId === "list1"
       ? "A joint baby shower — pick a list below, choose a gift, buy it at that store, then mark it purchased here and leave your name so we can thank you!"
@@ -159,11 +163,16 @@ function seedState() {
 // Migrate older local-preview state to two lists, preserving List 1.
 function migrateLocal(full) {
   if (full && Array.isArray(full.lists)) {
-    full.lists = full.lists.map((list) => ({
-      ...list,
-      text: { ...defaultText(list.id), ...(list.text || {}) },
-      images: list.images || {},
-    }));
+    full.lists = full.lists.map((list) => {
+      const text = { ...defaultText(list.id), ...(list.text || {}) };
+      // Legacy shared meta seeds per-list title/dates only if unset.
+      if (full.meta) {
+        if (!(list.text && typeof list.text.pageTitle === "string") && full.meta.title) text.pageTitle = full.meta.title;
+        if (!(list.text && typeof list.text.dueDate === "string") && full.meta.dueDate) text.dueDate = full.meta.dueDate;
+        if (!(list.text && typeof list.text.showerDate === "string") && full.meta.showerDate) text.showerDate = full.meta.showerDate;
+      }
+      return { ...list, text, images: list.images || {} };
+    });
     return full;
   }
   const seed = seedState();
@@ -256,15 +265,15 @@ function remaining(item) {
 
 function render() {
   if (!state) return;
-  document.title = state.meta.title || "Baby Registry";
-  $("siteTitle").textContent = state.meta.title || "Baby Registry";
   const text = listText(curList());
+  document.title = text.pageTitle || curList().name || "Baby Registry";
+  $("siteTitle").textContent = text.pageTitle || curList().name || "Baby Registry";
   const subtitleEl = $("siteSubtitle");
   subtitleEl.textContent = text.subtitle || "";
   subtitleEl.hidden = !text.subtitle;
   const dates = [];
-  if (state.meta.showerDate) dates.push("Baby shower: " + fmtDate(state.meta.showerDate));
-  if (state.meta.dueDate) dates.push("Due: " + fmtDate(state.meta.dueDate));
+  if (text.showerDate) dates.push("Baby shower: " + fmtDate(text.showerDate));
+  if (text.dueDate) dates.push("Due: " + fmtDate(text.dueDate));
   $("siteDates").textContent = text.showerDetails || dates.join("  ·  ");
   $("siteDates").hidden = !$("siteDates").textContent;
   $("siteNote").textContent = text.welcome || "";
@@ -280,7 +289,7 @@ function render() {
   $("adminBtn").textContent = isAdmin ? "Admin ✓" : "Admin";
   $("adminPanel").hidden = !canEdit();
   const adminHeading = $("adminHeading");
-  if (adminHeading) adminHeading.textContent = canEdit() ? `Admin — ${curList().name}` : "Admin";
+  if (adminHeading) adminHeading.textContent = canEdit() ? `Editing: ${curList().name} (your page only)` : "Admin";
   renderTabs();
   renderRegistries();
   if (canEdit() && editorsStale) { renderAdminEditors(); editorsStale = false; }
@@ -297,7 +306,7 @@ function renderTabs() {
       data-list-tab="${esc(list.id)}" aria-pressed="${list.id === currentListId}">
       ${imageSrc(list, "tab") ? `<img class="list-tab-image" src="${esc(imageSrc(list, "tab"))}" alt="">` : ""}
       <span class="list-tab-name">${esc(list.name)}</span>
-      <span class="list-tab-sub">${list.id === "list1" ? "List 1" : "List 2"} · tap to view</span>
+      ${listText(list).tabSubtext ? `<span class="list-tab-sub">${esc(listText(list).tabSubtext)}</span>` : ""}
     </button>`).join("");
 }
 function switchList(listId) {
@@ -444,11 +453,11 @@ function renderItems() {
 /* ---------- admin editors ---------- */
 function renderAdminEditors() {
   $("metaListName").value = curList().name || "";
-  $("metaTitle").value = state.meta.title || "";
-  $("metaDue").value = state.meta.dueDate || "";
-  $("metaShower").value = state.meta.showerDate || "";
-  $("metaNote").value = state.meta.note || "";
   const text = listText(curList());
+  $("metaTitle").value = text.pageTitle || "";
+  $("metaDue").value = text.dueDate || "";
+  $("metaShower").value = text.showerDate || "";
+  $("textTabSubtext").value = text.tabSubtext;
   $("textSubtitle").value = text.subtitle;
   $("textWelcome").value = text.welcome;
   $("textShowerDetails").value = text.showerDetails;
@@ -567,13 +576,11 @@ function updateSaveState() {
 function collectAdminEdits() {
   const listName = $("metaListName").value.trim();
   if (listName) curList().name = listName;
-  state.meta = {
-    title: $("metaTitle").value.trim(),
+  curList().text = {
+    tabSubtext: $("textTabSubtext").value.trim().slice(0, 80),
+    pageTitle: $("metaTitle").value.trim().slice(0, 120),
     dueDate: $("metaDue").value,
     showerDate: $("metaShower").value,
-    note: $("metaNote").value.trim(),
-  };
-  curList().text = {
     subtitle: $("textSubtitle").value.trim().slice(0, 160),
     welcome: $("textWelcome").value.trim().slice(0, 800),
     showerDetails: $("textShowerDetails").value.trim().slice(0, 300),
@@ -612,12 +619,11 @@ async function saveAdmin(options = {}) {
   }
   const payload = {
     listId: adminListId, name: curList().name, text: curList().text,
-    meta: state.meta, registries: curList().registries, items: curList().items,
+    registries: curList().registries, items: curList().items,
   };
   try {
     if (localMode) {
       const full = localLoad();
-      full.meta = payload.meta;
       const target = full.lists.find((l) => l.id === adminListId);
       target.name = payload.name;
       target.text = payload.text;
@@ -781,13 +787,12 @@ async function markPurchased() {
       let draft = null;
       if (canEdit() && dirty) {
         collectAdminEdits();
-        draft = { name: curList().name, text: curList().text, meta: state.meta, registries: curList().registries, items: curList().items };
+        draft = { name: curList().name, text: curList().text, registries: curList().registries, items: curList().items };
       }
       state = data.state;
       if (isAdmin) {
         await loadState();
         if (draft) {
-          state.meta = draft.meta;
           const target = state.lists.find((l) => l.id === adminListId);
           target.name = draft.name; target.text = draft.text; target.registries = draft.registries; target.items = draft.items;
         }
@@ -1012,8 +1017,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("itemModal").addEventListener("click", (e) => { if (e.target === $("itemModal")) $("itemModal").hidden = true; });
   $("itemSaveBtn").addEventListener("click", saveItemFromEditor);
 
-  ["metaListName", "metaTitle", "metaDue", "metaShower", "metaNote",
-   "textSubtitle", "textWelcome", "textShowerDetails", "textBuyInstructions",
+  ["metaListName", "metaTitle", "metaDue", "metaShower",
+   "textTabSubtext", "textSubtitle", "textWelcome", "textShowerDetails", "textBuyInstructions",
    "textThankYou", "textEmptyMessage", "textFooter"].forEach((id) => {
     $(id).addEventListener("input", markDirty);
   });

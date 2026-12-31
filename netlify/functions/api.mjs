@@ -34,11 +34,16 @@ function emptyRegistries() {
 
 export const IMAGE_SLOTS = ["hero", "tab", "divider", "footer"];
 export const TEXT_LIMITS = {
+  tabSubtext: 80, pageTitle: 120, dueDate: 10, showerDate: 10,
   subtitle: 160, welcome: 800, showerDetails: 300,
   buyInstructions: 400, thankYou: 240, emptyMessage: 240, footer: 500,
 };
 export function defaultText(listId) {
   return {
+    tabSubtext: "Tap to view",
+    pageTitle: listId === "list1" ? "Kevin & Alexis's Baby Registry" : "Baby Registry",
+    dueDate: "2027-06-10",
+    showerDate: "2027-04-10",
     subtitle: "",
     welcome: listId === "list1"
       ? "A joint baby shower — pick a list below, choose a gift, buy it at that store, then mark it purchased here and leave your name so we can thank you!"
@@ -50,12 +55,24 @@ export function defaultText(listId) {
     footer: "Thank you for celebrating with us! Open a link, find the item and buy it on that site — then mark it as purchased here and leave your name.",
   };
 }
-export function sanitizeText(input, listId) {
+export function sanitizeText(input, listId, legacyMeta) {
   const defaults = defaultText(listId);
+  // One-time migration: page title/dates used to live in shared meta that
+  // either admin could change for BOTH pages. They are per-list text now;
+  // seed each list from the old shared values only when the list has no
+  // value of its own yet (an explicit "" from its admin is preserved).
+  if (legacyMeta && typeof legacyMeta === "object") {
+    if (typeof legacyMeta.title === "string" && legacyMeta.title) defaults.pageTitle = legacyMeta.title.slice(0, 120);
+    if (typeof legacyMeta.dueDate === "string") defaults.dueDate = legacyMeta.dueDate.slice(0, 10);
+    if (typeof legacyMeta.showerDate === "string") defaults.showerDate = legacyMeta.showerDate.slice(0, 10);
+  }
   const src = input && typeof input === "object" ? input : {};
   const out = {};
   for (const [key, limit] of Object.entries(TEXT_LIMITS)) {
     out[key] = typeof src[key] === "string" ? src[key].slice(0, limit) : defaults[key];
+  }
+  for (const key of ["dueDate", "showerDate"]) {
+    if (out[key] && !/^\d{4}-\d{2}-\d{2}$/.test(out[key])) out[key] = "";
   }
   return out;
 }
@@ -143,7 +160,7 @@ export function migrateState(state) {
       registries: Array.isArray(list.registries) && list.registries.length ? list.registries : emptyRegistries(),
       items: Array.isArray(list.items) ? list.items : [],
       purchases: Array.isArray(list.purchases) ? list.purchases : [],
-      text: sanitizeText(list.text, i === 0 ? "list1" : "list2"),
+      text: sanitizeText(list.text, i === 0 ? "list1" : "list2", state.meta),
       images: sanitizeImagesMeta(list.images),
     }));
     while (lists.length < 2) {
@@ -164,7 +181,7 @@ export function migrateState(state) {
         registries: Array.isArray(state.registries) && state.registries.length ? state.registries : emptyRegistries(),
         items: Array.isArray(state.items) ? state.items : [],
         purchases: Array.isArray(state.purchases) ? state.purchases : [],
-        text: sanitizeText(state.text, "list1"),
+        text: sanitizeText(state.text, "list1", state.meta),
         images: sanitizeImagesMeta(state.images),
       },
       { id: "list2", name: "List 2", registries: emptyRegistries(), items: [], purchases: [], text: defaultText("list2"), images: {} },
@@ -285,7 +302,6 @@ function cleanUrl(value) {
 
 function sanitizeStateInput(body) {
   if (!body || typeof body !== "object") return null;
-  const meta = body.meta || {};
   const registries = Array.isArray(body.registries) ? body.registries : null;
   const items = Array.isArray(body.items) ? body.items : null;
   if (!registries || !items || items.length > 500) return null;
@@ -346,12 +362,6 @@ function sanitizeStateInput(body) {
   return {
     name: String(body.name || "").trim().slice(0, 80),
     text: sanitizeText(body.text, body.listId === "list2" ? "list2" : "list1"),
-    meta: {
-      title: String(meta.title || "Baby Registry").slice(0, 120),
-      dueDate: String(meta.dueDate || "").slice(0, 10),
-      showerDate: String(meta.showerDate || "").slice(0, 10),
-      note: String(meta.note || "").slice(0, 500),
-    },
     registries: cleanRegistries,
     items: cleanItems,
   };
@@ -430,10 +440,11 @@ export default async (req) => {
       if (!clean) return json({ error: "Invalid list data — check item names, that links start with https://, and that each guest list link is on that store's own site (e.g. amazon.com for Amazon)." }, 400);
       const state = await loadState();
       const list = state.lists.find((l) => l.id === auth.listId);
-      // Shared shower meta either admin may update; list contents are scoped.
-      // Keep server-side purchases so a guest purchase made while the admin
-      // was editing is never wiped out by an admin save.
-      state.meta = clean.meta;
+      // Isolation: NOTHING shared is writable here. Page title/dates are
+      // per-list text now; legacy state.meta is frozen and any meta in the
+      // request body is ignored, so one admin cannot change the other
+      // person's page. Keep server-side purchases so a guest purchase made
+      // while the admin was editing is never wiped out by an admin save.
       if (clean.name) list.name = clean.name;
       list.text = clean.text;
       // list.images is server-managed via the image routes; a state save

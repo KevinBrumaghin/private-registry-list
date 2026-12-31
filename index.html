@@ -52,28 +52,29 @@
         <button id="logoutBtn" class="btn btn-ghost btn-small" type="button">Log out</button>
       </div>
     </div>
-    <p class="admin-hint">You're editing YOUR list only — rename it above, edit its registry links, items, and page text below, then press <strong>Save changes</strong>. <strong>Sync items from registries</strong> saves first, then pulls items automatically from each saved public registry link (best-effort per store — Amazon/Target/Walmart may block it; manual items and purchases are always preserved). Guests only ever see the public list — never buyer names or editing controls.</p>
+    <p class="admin-hint">You're editing YOUR page only — nothing here changes the other person's list, tab, text, images, or items. Rename it above, edit its registry links, items, and page text below, then press <strong>Save changes</strong>. <strong>Sync items from registries</strong> saves first, then pulls items automatically from each saved public registry link (best-effort per store — Amazon/Target/Walmart may block it; manual items and purchases are always preserved). Guests only ever see the public list — never buyer names or editing controls.</p>
     <div id="syncResults" class="sync-results" hidden></div>
     <div class="admin-grid">
       <label>Your list name (big tab label)
         <input id="metaListName" type="text" maxlength="80" placeholder="e.g. Kevin &amp; Alexis">
       </label>
-      <label>Page title
+      <label>Your page title (only your page)
         <input id="metaTitle" type="text" maxlength="120">
       </label>
-      <label>Due date
+      <label>Your due date (only your page)
         <input id="metaDue" type="date">
       </label>
-      <label>Shower date
+      <label>Shower date (only your page)
         <input id="metaShower" type="date">
-      </label>
-      <label class="span-2">Welcome note
-        <textarea id="metaNote" rows="2" maxlength="500"></textarea>
       </label>
     </div>
     <h3>Page text (your list)</h3>
     <p class="admin-hint">Every guest-facing line for your list. Plain text only. Blank subtitle, shower details, or footer hides that line. Use {item} in the buy instructions and {name} in the thank-you — they fill in automatically.</p>
     <div class="admin-grid">
+      <label>Big tab small text (under your list name)
+        <input id="textTabSubtext" type="text" maxlength="80" placeholder="Tap to view">
+        <span class="sync-meta">The small line under your name on the big tab at the top. Blank hides it.</span>
+      </label>
       <label>Subtitle under your name
         <input id="textSubtitle" type="text" maxlength="160" placeholder="e.g. Alexis &amp; Kevin · welcoming our little one">
       </label>

@@ -56,8 +56,10 @@ site never wipes the list.
 - Each admin logs in with their own password (Admin button), lands on their
   own list, and sets **Your list name (big tab label)** at the top of the
   admin panel, then **Save changes**. Registry links, items, sync, and buyer
-  names, page text, and custom images are all per-list. The page title and
-  shower/due dates are shared unless a list sets its own shower-details line.
+  names, page text, custom images, page title, and shower/due dates are
+  all per-list — one admin cannot change anything on the other person's
+  page (enforced on the server, not just hidden in the UI). The admin panel
+  heading shows "Editing: <your list name> (your page only)".
 - Existing data from before the two-list update automatically became
   **List 1** — nothing was lost. List 2 starts empty for the second family
   to fill in (paste registry links, Save, Sync).
@@ -120,12 +122,16 @@ site never wipes the list.
 
 ### Edit your page text
 In **Page text (your list)**, each admin can edit every guest-facing line for
-their own list: the subtitle under the name (e.g. the couple's names/date
-line), welcome/intro message, shower date/details line, buy-popup
-instructions, thank-you after marking purchased, empty-list message, and
-footer text. Plain text only; press **Save changes** to publish. A blank
-subtitle, shower-details line, or footer hides that line (blank shower
-details falls back to the shared shower + due dates). In the buy
+their own list: the big tab's small text under the list name (default
+"Tap to view"; blank hides it — the tab's big label is **Your list name**
+at the top of the admin panel), the subtitle under the name (e.g. the
+couple's names/date line), welcome/intro message, shower date/details
+line, buy-popup instructions, thank-you after marking purchased,
+empty-list message, and footer text. Page title and due/shower dates at
+the top of the admin panel are also per-list. Plain text only; press
+**Save changes** to publish. A blank subtitle, tab small text,
+shower-details line, or footer hides that line (blank shower details
+falls back to your list's shower + due dates). In the buy
 instructions, `{item}` fills in the gift name; in the thank-you, `{name}`
 fills in the buyer's name.
 
