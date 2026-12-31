@@ -776,9 +776,61 @@ export function mergeImportedItems(state, store, imported) {
 
 /* ---------------- fetch one registry page ---------------- */
 
+// Full browser-like header set. Target/Akamai (and Amazon/Walmart) are far
+// more likely to serve a login/robot page to a bare fetch; realistic
+// headers reduce false "login" responses for genuinely public lists.
+// This is not a CAPTCHA bypass: if the store still challenges, we report
+// blocked and stop.
+function browserHeaders(store, cookies) {
+  const headers = {
+    "user-agent": USER_AGENT,
+    accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "accept-language": "en-US,en;q=0.9",
+    "accept-encoding": "gzip, deflate, br",
+    "cache-control": "no-cache",
+    pragma: "no-cache",
+    "upgrade-insecure-requests": "1",
+    "sec-ch-ua": '"Chromium";v="131", "Google Chrome";v="131", "Not_A Brand";v="24"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+    "sec-fetch-dest": "document",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-site": "none",
+    "sec-fetch-user": "?1",
+  };
+  if (store === "target") headers.referer = "https://www.target.com/";
+  if (cookies && cookies.size) {
+    headers.cookie = [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
+  }
+  return headers;
+}
+
+function collectCookies(res, cookies) {
+  let added = false;
+  let raw = [];
+  try {
+    if (typeof res.headers.getSetCookie === "function") raw = res.headers.getSetCookie() || [];
+  } catch { /* ignore */ }
+  if (!raw.length) {
+    const single = res.headers.get("set-cookie");
+    if (single) raw = [single];
+  }
+  for (const line of raw) {
+    const pair = String(line).split(";")[0];
+    const eq = pair.indexOf("=");
+    if (eq <= 0) continue;
+    const name = pair.slice(0, eq).trim();
+    const value = pair.slice(eq + 1).trim();
+    if (name && cookies.get(name) !== value) { cookies.set(name, value); added = true; }
+  }
+  return added;
+}
+
 export async function fetchRegistryHtml(store, url, fetchImpl = fetch) {
   let current = url;
-  for (let hop = 0; hop <= 3; hop += 1) {
+  const cookies = new Map();
+  let cookieRetryUsed = false;
+  for (let hop = 0; hop <= 5; hop += 1) {
     const check = validateRegistryUrl(store, current);
     if (!check.ok) return { ok: false, status: "invalid-url", error: check.error };
 
@@ -789,11 +841,7 @@ export async function fetchRegistryHtml(store, url, fetchImpl = fetch) {
       res = await fetchImpl(check.url, {
         redirect: "manual",
         signal: controller.signal,
-        headers: {
-          "user-agent": USER_AGENT,
-          accept: "text/html,application/xhtml+xml",
-          "accept-language": "en-US,en;q=0.9",
-        },
+        headers: browserHeaders(store, cookies),
       });
     } catch (err) {
       clearTimeout(timer);
@@ -807,39 +855,150 @@ export async function fetchRegistryHtml(store, url, fetchImpl = fetch) {
       };
     }
     clearTimeout(timer);
+    const gotCookies = collectCookies(res, cookies);
 
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get("location");
       if (!location) break;
+      // Redirects are re-validated at the top of the loop (SSRF guard).
       current = new URL(location, check.url).toString();
-      continue; // re-validated at the top of the loop (SSRF guard)
+      continue;
     }
     if (res.status === 403 || res.status === 429 || res.status === 503) {
+      // Akamai/Target often set cookies on the challenge response and let
+      // a cookie-bearing retry through. One retry only; no CAPTCHA solving.
+      if (gotCookies && !cookieRetryUsed) {
+        cookieRetryUsed = true;
+        current = check.url;
+        continue;
+      }
       return {
         ok: false,
         status: "blocked",
-        error: `The store blocked the automatic fetch (HTTP ${res.status}). This is common for Amazon/Target/Walmart from server IPs — add items manually or try again later.`,
+        error: blockedError(store, `HTTP ${res.status}`),
       };
     }
     if (res.status === 404) {
       return {
         ok: false,
         status: "not-found",
-        error: "Registry page not found (HTTP 404) — check the link is the public/shareable registry URL.",
+        error: notFoundError(store),
       };
     }
     if (!res.ok) {
       return { ok: false, status: "http-error", error: `Store returned HTTP ${res.status}.` };
     }
     const html = (await res.text()).slice(0, MAX_HTML_BYTES);
+    // A 200 can still be a robot/login interstitial. If it set cookies and
+    // looks like a challenge, retry once with those cookies before giving up.
+    if (gotCookies && !cookieRetryUsed && classifyEmptyPage(html) === "blocked") {
+      cookieRetryUsed = true;
+      current = check.url;
+      continue;
+    }
     return { ok: true, html, finalUrl: check.url };
   }
   return { ok: false, status: "redirect-loop", error: "Registry link redirected too many times." };
 }
 
-function looksLikeLoginOrCaptcha(html) {
-  return /captcha|robot check|are you a robot|verify you are human|sign in to (view|see)|log in to (view|see)/i
-    .test(String(html || "").slice(0, 200000));
+/* ---------------- candidate URLs + error classification ---------------- */
+
+function storeLabel(store) {
+  return { babylist: "Babylist", amazon: "Amazon", target: "Target", walmart: "Walmart" }[store] || "The store";
+}
+
+export function blockedError(store, detail = "") {
+  const label = storeLabel(store);
+  const suffix = detail ? ` (${detail})` : "";
+  if (store === "target") {
+    return `Target blocked the sync request with a bot check${suffix} — your list may still be public; this is Target blocking server fetches, not a login problem. Paste the Share link (target.com/gift-registry/giftgiver?registryId=…) into BOTH Target boxes, test it in an incognito/private window (it should load with no login), then Sync again. If it still blocks, add Target items manually.`;
+  }
+  return `${label} blocked the automatic fetch${suffix}. Your list may still be public — this is the store blocking server fetches. Try the Share/guest-view link in both link boxes, or add items manually.`;
+}
+
+export function notFoundError(store) {
+  const label = storeLabel(store);
+  if (store === "target") {
+    return "Target registry not found or private. Use the Share button link (target.com/gift-registry/giftgiver?registryId=…) in both Target boxes and test it in an incognito/private window — it should load with no login.";
+  }
+  return `${label} registry not found or private — check the link is the public/shareable Share link.`;
+}
+
+// Classify a page that yielded ZERO items. Sign-in text alone means
+// nothing (every retailer page has sign-in links); only strong block /
+// private / not-found signals count, and callers only use this when the
+// parse found no items at all.
+export function classifyEmptyPage(html) {
+  const text = String(html || "").slice(0, 300000);
+  if (/captcha|px-captcha|are you a robot|robot check|verify you are human|unusual traffic|access denied|request blocked|bot detection|akamai|security check|please verify/i.test(text)) {
+    return "blocked";
+  }
+  if (/registry (is )?private|this registry is private|registry not found|couldn'?t find (that|the|your) registry|registry (has been )?(removed|deleted)|page not found/i.test(text)) {
+    return "not-found";
+  }
+  if (/(sign|log) in to (view|see|access)/i.test(text) &&
+      !/gift registry|baby registry|registry items|items requested/i.test(text)) {
+    return "not-found";
+  }
+  return "no-items";
+}
+
+function targetRegistryId(value) {
+  try {
+    const parsed = new URL(String(value || ""));
+    for (const key of ["registryId", "registryid", "registry_id", "regId", "id"]) {
+      const v = parsed.searchParams.get(key);
+      if (v && /^[A-Za-z0-9_-]{4,}$/.test(v)) return v;
+    }
+    const m = parsed.pathname.match(/gift-registry\/(?:giftgiver|gift|registry)\/([A-Za-z0-9_-]{4,})/i);
+    return m ? m[1] : "";
+  } catch {
+    return "";
+  }
+}
+
+function targetGiftSlug(value) {
+  try {
+    const parsed = new URL(String(value || ""));
+    const m = parsed.pathname.match(/gift-registry\/gift\/([^/?#]+)/i);
+    return m ? decodeURIComponent(m[1]) : "";
+  } catch {
+    return "";
+  }
+}
+
+// Ordered, deduped, validated URLs to try for one registry. The sync link
+// may be an owner/manage URL while the guest link is the real share link
+// (or vice versa), so sync tries both, plus Target's normalized
+// giftgiver guest-view URL derived from any registryId it can find.
+export function candidateRegistryUrls(store, registry) {
+  const raw = [];
+  const syncUrl = String((registry && registry.url) || "").trim();
+  const guestUrl = String((registry && registry.guestUrl) || "").trim();
+  if (store === "target") {
+    if (syncUrl) raw.push(syncUrl);
+    for (const source of [syncUrl, guestUrl]) {
+      const id = targetRegistryId(source);
+      if (id) raw.push(`https://www.target.com/gift-registry/giftgiver?registryId=${encodeURIComponent(id)}`);
+    }
+    if (guestUrl) raw.push(guestUrl);
+    for (const source of [syncUrl, guestUrl]) {
+      const slug = targetGiftSlug(source);
+      if (slug) raw.push(`https://www.target.com/gift-registry/gift/${encodeURIComponent(slug)}`);
+    }
+  } else {
+    if (syncUrl) raw.push(syncUrl);
+    if (guestUrl) raw.push(guestUrl);
+  }
+  const seen = new Set();
+  const candidates = [];
+  for (const value of raw) {
+    const check = validateRegistryUrl(store, value);
+    if (!check.ok || seen.has(check.url)) continue;
+    seen.add(check.url);
+    candidates.push(check.url);
+  }
+  return candidates;
 }
 
 /* ---------------- sync all registries ---------------- */
@@ -868,32 +1027,51 @@ export async function syncRegistries(state, fetchImpl = fetch, now = new Date())
     if (!STORE_DOMAINS[store]) continue;
     const base = { store, name: registry.name };
 
-    if (!String(registry.url || "").trim()) {
-      results.push({ ...base, status: "no-url", count: 0, error: "No registry link saved yet." });
-      continue;
-    }
-    const check = validateRegistryUrl(store, registry.url);
-    if (!check.ok) {
-      registry.lastSyncError = check.error;
-      results.push({ ...base, status: "invalid-url", count: 0, error: check.error });
+    const candidates = candidateRegistryUrls(store, registry);
+    if (candidates.length === 0) {
+      const hasAny = String(registry.url || "").trim() || String(registry.guestUrl || "").trim();
+      const error = hasAny
+        ? validateRegistryUrl(store, registry.url || registry.guestUrl).error
+        : "No registry link saved yet.";
+      if (hasAny) registry.lastSyncError = error;
+      results.push({ ...base, status: hasAny ? "invalid-url" : "no-url", count: 0, error });
       continue;
     }
 
-    const fetched = await fetchRegistryHtml(store, check.url, fetchImpl);
-    if (!fetched.ok) {
-      registry.lastSyncError = fetched.error;
-      results.push({ ...base, status: fetched.status, count: 0, error: fetched.error });
-      continue; // existing items for this store are untouched
+    // Try each candidate (sync link, normalized guest view, guest link)
+    // until one yields items. A page containing "sign in" text still
+    // succeeds when items parse — classification only applies at zero.
+    let imported = [];
+    let failure = null;
+    for (const candidate of candidates) {
+      const fetched = await fetchRegistryHtml(store, candidate, fetchImpl);
+      if (!fetched.ok) {
+        failure = failure || { status: fetched.status, error: fetched.error };
+        // A later candidate may work; remember the most informative error.
+        if (fetched.status === "blocked") failure = { status: "blocked", error: fetched.error };
+        continue;
+      }
+      const parsed = parseRegistryHtml(fetched.html, store, fetched.finalUrl);
+      if (parsed.length > 0) { imported = parsed; failure = null; break; }
+      const kind = classifyEmptyPage(fetched.html);
+      const attempt = kind === "blocked"
+        ? { status: "blocked", error: blockedError(store) }
+        : kind === "not-found"
+          ? { status: "not-found", error: notFoundError(store) }
+          : {
+              status: "no-items",
+              error: store === "target"
+                ? "No items found on that Target page. Paste the Share link (target.com/gift-registry/giftgiver?registryId=…) into both Target boxes, test it in an incognito/private window, then Sync again — or add items manually."
+                : "No items found on that page. Make sure the link is the public/shareable Share link, or add items manually.",
+            };
+      if (!failure || attempt.status === "blocked") failure = attempt;
     }
 
-    const imported = parseRegistryHtml(fetched.html, store, fetched.finalUrl);
     if (imported.length === 0) {
-      const error = looksLikeLoginOrCaptcha(fetched.html)
-        ? "The store asked for sign-in / a robot check, so no items could be read. Make sure the registry is public/shareable, or add items manually."
-        : "No items found on that page. Make sure the link is the public/shareable registry (not a private/account page), or add items manually.";
+      const { status, error } = failure || { status: "no-items", error: "No items found." };
       registry.lastSyncError = error;
-      results.push({ ...base, status: "no-items", count: 0, error });
-      continue; // never wipe existing items on an empty parse
+      results.push({ ...base, status, count: 0, error });
+      continue; // never wipe existing items on a failed/empty sync
     }
 
     const merged = mergeImportedItems(next, store, imported);
