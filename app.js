@@ -34,15 +34,26 @@ function canonicalCategory(category) {
   if (TYPE_ORDER.includes(raw)) return raw;
   return CATEGORY_ALIASES[raw.toLowerCase()] || raw;
 }
-const LOCAL_ADMIN_PASSWORD = "admin"; // localhost/file preview ONLY — never used on a real hostname
+const LOCAL_ADMIN_PASSWORDS = { admin: "list1", admin2: "list2" }; // localhost/file preview ONLY
 
 const isLocalHost =
   location.protocol === "file:" ||
   location.hostname === "localhost" ||
   location.hostname === "127.0.0.1";
 
-let state = null;          // { meta, registries, items, purchases? }
+let state = null;          // { meta, lists: [{id,name,registries,items,purchases?}] }
+let currentListId = (() => {
+  const q = new URLSearchParams(location.search).get("list");
+  if (q === "2" || q === "list2" || location.hash === "#list2") return "list2";
+  return "list1";
+})();
+let adminListId = null;    // which list this admin may edit
 let isAdmin = false;
+function curList() {
+  if (!state || !Array.isArray(state.lists)) return { id: currentListId, name: "", registries: [], items: [] };
+  return state.lists.find((l) => l.id === currentListId) || state.lists[0];
+}
+function canEdit() { return isAdmin && adminListId === currentListId; }
 let adminPassword = sessionStorage.getItem("registry-admin-password") || "";
 let localMode = false;     // true only on localhost/file when the API is unreachable
 let dirty = false;
@@ -75,21 +86,22 @@ function seedState() {
     id, name, store, category, categoryManual: true, priority, qtyNeeded,
     price: null, url: "", image: "", note: "", source: "manual",
   });
+  const emptyRegistries = () => [
+    { id: "babylist", name: "Babylist", url: "", guestUrl: "" },
+    { id: "amazon", name: "Amazon", url: "", guestUrl: "" },
+    { id: "target", name: "Target", url: "", guestUrl: "" },
+    { id: "walmart", name: "Walmart", url: "", guestUrl: "" },
+  ];
   return {
-    version: 1,
+    version: 2,
     meta: {
       title: "Kevin & Alexis's Baby Registry",
       dueDate: "2027-06-10",
       showerDate: "2027-04-10",
-      note: "One list for all four of our registries. Pick a gift below, buy it at that store, then mark it purchased here and leave your name so we can thank you!",
+      note: "A joint baby shower — pick a list below, choose a gift, buy it at that store, then mark it purchased here and leave your name so we can thank you!",
     },
-    registries: [
-      { id: "babylist", name: "Babylist", url: "", guestUrl: "" },
-      { id: "amazon", name: "Amazon", url: "", guestUrl: "" },
-      { id: "target", name: "Target", url: "", guestUrl: "" },
-      { id: "walmart", name: "Walmart", url: "", guestUrl: "" },
-    ],
-    items: [
+    lists: [
+      { id: "list1", name: "Kevin & Alexis", registries: emptyRegistries(), items: [
       item("bl-diaper-bag", "Diaper bag", "babylist", "Gear", "high", 1),
       item("bl-carrier", "Baby carrier", "babylist", "Gear", "high", 1),
       item("bl-swaddles", "Swaddle blankets (set)", "babylist", "Sleep", "medium", 2),
@@ -110,28 +122,47 @@ function seedState() {
       item("wm-monitor", "Baby monitor", "walmart", "Gear", "high", 1),
       item("wm-pacifiers", "Pacifiers (pack)", "walmart", "Essentials", "low", 2),
       item("wm-diaper-cream", "Diaper cream", "walmart", "Health", "medium", 2),
+      ], purchases: [] },
+      { id: "list2", name: "List 2", registries: emptyRegistries(), items: [], purchases: [] },
     ],
-    purchases: [],
+  };
+}
+
+// Migrate older local-preview state to two lists, preserving List 1.
+function migrateLocal(full) {
+  if (full && Array.isArray(full.lists)) return full;
+  const seed = seedState();
+  if (!full || !Array.isArray(full.items)) return seed;
+  return {
+    version: 2,
+    meta: full.meta || seed.meta,
+    lists: [
+      { id: "list1", name: "Kevin & Alexis", registries: full.registries || seed.lists[0].registries,
+        items: full.items, purchases: full.purchases || [] },
+      seed.lists[1],
+    ],
   };
 }
 
 /* ---------- data layer ---------- */
 function withCounts(s) {
-  const purchases = s.purchases || [];
   return {
     ...s,
-    items: s.items.map((it) => ({
-      ...it,
-      purchasedQty: purchases
-        .filter((p) => p.itemId === it.id)
-        .reduce((sum, p) => sum + (Number(p.qty) || 0), 0),
+    lists: s.lists.map((list) => ({
+      ...list,
+      items: list.items.map((it) => ({
+        ...it,
+        purchasedQty: (list.purchases || [])
+          .filter((p) => p.itemId === it.id)
+          .reduce((sum, p) => sum + (Number(p.qty) || 0), 0),
+      })),
     })),
   };
 }
 function localLoad() {
   try {
     const raw = localStorage.getItem(LOCAL_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) return migrateLocal(JSON.parse(raw));
   } catch (e) { /* fall through to seed */ }
   const seed = seedState();
   localStorage.setItem(LOCAL_KEY, JSON.stringify(seed));
@@ -155,7 +186,7 @@ async function loadState() {
   try {
     const data = await api("/state", { admin: isAdmin });
     state = data.state;
-    if (data.admin) isAdmin = true;
+    if (data.admin) { isAdmin = true; adminListId = data.adminListId || adminListId; }
   } catch (err) {
     if (!isLocalHost) throw err;
     localMode = true;
@@ -167,7 +198,11 @@ async function loadState() {
 }
 function publicView(full) {
   const counted = withCounts(full);
-  delete counted.purchases;
+  counted.lists = counted.lists.map((list) => {
+    const copy = { ...list };
+    if (!(isAdmin && adminListId === list.id)) delete copy.purchases;
+    return copy;
+  });
   return counted;
 }
 
@@ -178,7 +213,7 @@ function fmtDate(iso) {
   return isNaN(d) ? iso : d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 }
 function registryFor(storeId) {
-  return (state.registries || []).find((r) => r.id === storeId) || null;
+  return (curList().registries || []).find((r) => r.id === storeId) || null;
 }
 function remaining(item) {
   return Math.max(0, item.qtyNeeded - (item.purchasedQty || 0));
@@ -194,17 +229,46 @@ function render() {
   $("siteDates").textContent = dates.join("  ·  ");
   $("siteNote").textContent = state.meta.note || "";
   $("adminBtn").textContent = isAdmin ? "Admin ✓" : "Admin";
-  $("adminPanel").hidden = !isAdmin;
+  $("adminPanel").hidden = !canEdit();
+  const adminHeading = $("adminHeading");
+  if (adminHeading) adminHeading.textContent = canEdit() ? `Admin — ${curList().name}` : "Admin";
+  renderTabs();
   renderRegistries();
-  if (isAdmin && editorsStale) { renderAdminEditors(); editorsStale = false; }
+  if (canEdit() && editorsStale) { renderAdminEditors(); editorsStale = false; }
   renderCategories();
   renderItems();
   updateSaveState();
 }
 
+function renderTabs() {
+  const el = $("listTabs");
+  if (!el || !state.lists) return;
+  el.innerHTML = state.lists.map((list) => `
+    <button type="button" class="list-tab${list.id === currentListId ? " active" : ""}"
+      data-list-tab="${esc(list.id)}" aria-pressed="${list.id === currentListId}">
+      <span class="list-tab-name">${esc(list.name)}</span>
+      <span class="list-tab-sub">${list.id === "list1" ? "List 1" : "List 2"} · tap to view</span>
+    </button>`).join("");
+}
+function switchList(listId) {
+  if (!state || !state.lists.some((l) => l.id === listId)) return;
+  if (listId === currentListId) return;
+  currentListId = listId;
+  // Reset filters so the other family's list starts clean.
+  $("searchInput").value = "";
+  $("storeFilter").value = "";
+  $("categoryFilter").value = "";
+  $("statusFilter").value = "";
+  editorsStale = true;
+  const url = new URL(location.href);
+  url.searchParams.set("list", listId === "list2" ? "2" : "1");
+  history.replaceState(null, "", url.pathname + url.search + (location.hash === "#admin" ? "#admin" : ""));
+  render();
+}
+
 function renderRegistries() {
-  $("registryCards").innerHTML = state.registries.map((r) => {
-    const needed = state.items
+  $("registryCards").innerHTML = curList().registries.map((r) => {
+    const needed = curList().items
       .filter((it) => it.store === r.id)
       .reduce((sum, it) => sum + remaining(it), 0);
     const url = safeUrl(r.guestUrl) || safeUrl(r.url);
@@ -221,7 +285,7 @@ function renderRegistries() {
 function renderCategories() {
   const select = $("categoryFilter");
   const current = select.value;
-  const categories = [...new Set(state.items.map((it) => canonicalCategory(it.category)))].sort(
+  const categories = [...new Set(curList().items.map((it) => canonicalCategory(it.category)))].sort(
     (a, b) => (TYPE_ORDER.indexOf(a) === -1 ? 99 : TYPE_ORDER.indexOf(a)) -
               (TYPE_ORDER.indexOf(b) === -1 ? 99 : TYPE_ORDER.indexOf(b)) || a.localeCompare(b));
   select.innerHTML = `<option value="">All categories</option>` +
@@ -234,7 +298,7 @@ function filteredItems() {
   const store = $("storeFilter").value;
   const category = $("categoryFilter").value;
   const status = $("statusFilter").value;
-  return state.items
+  return curList().items
     .filter((it) => !q || it.name.toLowerCase().includes(q) || (it.note || "").toLowerCase().includes(q))
     .filter((it) => !store || it.store === store)
     .filter((it) => !category || canonicalCategory(it.category) === category)
@@ -250,8 +314,8 @@ function itemCard(it) {
   const bought = it.purchasedQty || 0;
   const price = it.price != null && it.price !== "" ? `$${Number(it.price).toFixed(2)}` : "";
   const image = safeUrl(it.image);
-  const buyers = isAdmin && state.purchases
-    ? state.purchases.filter((p) => p.itemId === it.id)
+  const buyers = canEdit() && curList().purchases
+    ? curList().purchases.filter((p) => p.itemId === it.id)
     : [];
   return `<article class="item-card${left === 0 ? " done" : ""}">
     ${image ? `<img class="item-image" src="${esc(image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
@@ -263,7 +327,7 @@ function itemCard(it) {
       <span class="badge badge-store-${esc(it.store)}">${esc(STORE_NAMES[it.store] || it.store)}</span>
       <span class="badge">${esc(canonicalCategory(it.category))}</span>
       ${it.priority === "high" && left > 0 ? `<span class="badge badge-priority-high">Most wanted</span>` : ""}
-      ${isAdmin && it.source === "imported" ? `<span class="badge badge-imported">Synced</span>` : ""}
+      ${canEdit() && it.source === "imported" ? `<span class="badge badge-imported">Synced</span>` : ""}
     </div>
     ${it.note ? `<p class="item-note">${esc(it.note)}</p>` : ""}
     <p class="qty-line">Need ${it.qtyNeeded} · Bought ${bought} · <strong>${left} left</strong>${price ? ` · ${price}` : ""}</p>
@@ -273,7 +337,7 @@ function itemCard(it) {
     </div>` : ""}
     <div class="item-actions">
       ${left > 0 ? `<button class="btn btn-primary btn-small" type="button" data-buy="${esc(it.id)}">Buy at ${esc(STORE_NAMES[it.store] || "store")}</button>` : ""}
-      ${isAdmin ? `
+      ${canEdit() ? `
         <button class="btn btn-ghost btn-small" type="button" data-edit="${esc(it.id)}">Edit</button>
         <button class="btn btn-danger btn-small" type="button" data-delete="${esc(it.id)}">Delete</button>` : ""}
     </div>
@@ -307,10 +371,10 @@ function groupItems(items) {
 
 function renderItems() {
   const items = filteredItems();
-  const stillNeeded = state.items.reduce((sum, it) => sum + remaining(it), 0);
-  const totalQty = state.items.reduce((sum, it) => sum + it.qtyNeeded, 0);
+  const stillNeeded = curList().items.reduce((sum, it) => sum + remaining(it), 0);
+  const totalQty = curList().items.reduce((sum, it) => sum + it.qtyNeeded, 0);
   $("listSummary").textContent =
-    `${stillNeeded} of ${totalQty} gifts still needed · ${state.items.length} items on the list`;
+    `${stillNeeded} of ${totalQty} gifts still needed · ${curList().items.length} items on the list`;
   $("emptyState").hidden = items.length > 0;
 
   $("itemGrid").innerHTML = groupItems(items).map((group) => {
@@ -328,11 +392,12 @@ function renderItems() {
 
 /* ---------- admin editors ---------- */
 function renderAdminEditors() {
+  $("metaListName").value = curList().name || "";
   $("metaTitle").value = state.meta.title || "";
   $("metaDue").value = state.meta.dueDate || "";
   $("metaShower").value = state.meta.showerDate || "";
   $("metaNote").value = state.meta.note || "";
-  $("registryEditors").innerHTML = state.registries.map((r) => `
+  $("registryEditors").innerHTML = curList().registries.map((r) => `
     <div class="registry-editor">
       <h4>${esc(r.name)}</h4>
       <label>${esc(r.name)} sync link (items are pulled from here)
@@ -361,6 +426,8 @@ function updateSaveState() {
   el.className = "save-state" + (dirty ? " dirty" : "");
 }
 function collectAdminEdits() {
+  const listName = $("metaListName").value.trim();
+  if (listName) curList().name = listName;
   state.meta = {
     title: $("metaTitle").value.trim(),
     dueDate: $("metaDue").value,
@@ -380,7 +447,7 @@ function collectAdminEdits() {
 async function saveAdmin(options = {}) {
   collectAdminEdits();
   const STORE_DOMAINS = { babylist: "babylist.com", amazon: "amazon.com", target: "target.com", walmart: "walmart.com" };
-  for (const r of state.registries) {
+  for (const r of curList().registries) {
     if (r.url && !safeUrl(r.url)) {
       toast(`The ${r.name} sync link must start with https://`);
       return false;
@@ -395,12 +462,20 @@ async function saveAdmin(options = {}) {
       }
     }
   }
-  const payload = { meta: state.meta, registries: state.registries, items: state.items };
+  const payload = {
+    listId: adminListId, name: curList().name,
+    meta: state.meta, registries: curList().registries, items: curList().items,
+  };
   try {
     if (localMode) {
       const full = localLoad();
-      localSave({ ...full, ...payload });
-      state = withCounts(localLoad());
+      full.meta = payload.meta;
+      const target = full.lists.find((l) => l.id === adminListId);
+      target.name = payload.name;
+      target.registries = payload.registries;
+      target.items = payload.items.map(({ purchasedQty, ...rest }) => rest);
+      localSave(full);
+      state = publicView(localLoad());
     } else {
       const data = await api("/state", { method: "PUT", admin: true, body: JSON.stringify(payload) });
       state = data.state;
@@ -477,7 +552,7 @@ async function syncFromRegistries() {
 
 /* ---------- buy popup ---------- */
 function openBuy(itemId) {
-  const item = state.items.find((it) => it.id === itemId);
+  const item = curList().items.find((it) => it.id === itemId);
   if (!item) return;
   buyItemId = itemId;
   const storeName = STORE_NAMES[item.store] || "the store";
@@ -539,33 +614,35 @@ async function markPurchased() {
   try {
     if (localMode) {
       const full = localLoad();
-      const item = full.items.find((it) => it.id === buyItemId);
-      const bought = full.purchases.filter((p) => p.itemId === buyItemId)
+      const list = full.lists.find((l) => l.id === currentListId);
+      const item = list.items.find((it) => it.id === buyItemId);
+      const bought = list.purchases.filter((p) => p.itemId === buyItemId)
         .reduce((sum, p) => sum + p.qty, 0);
       if (!item || qty > item.qtyNeeded - bought) throw new Error("That quantity is no longer needed.");
-      full.purchases.push({
+      list.purchases.push({
         id: "p-" + Date.now().toString(36), itemId: buyItemId, name, qty,
         createdAt: new Date().toISOString(),
       });
       localSave(full);
-      state = isAdmin ? withCounts(full) : publicView(full);
+      state = publicView(full);
     } else {
       const data = await api("/purchase", {
         method: "POST",
-        body: JSON.stringify({ itemId: buyItemId, name, qty }),
+        body: JSON.stringify({ listId: currentListId, itemId: buyItemId, name, qty }),
       });
-      // Keep admin purchase details if we had them; refresh counts either way.
-      const purchases = state.purchases;
-      // Refresh buyer names without losing unsaved admin edits.
       let draft = null;
-      if (isAdmin && purchases && dirty) {
+      if (canEdit() && dirty) {
         collectAdminEdits();
-        draft = { meta: state.meta, registries: state.registries, items: state.items };
+        draft = { name: curList().name, meta: state.meta, registries: curList().registries, items: curList().items };
       }
       state = data.state;
-      if (isAdmin && purchases) {
+      if (isAdmin) {
         await loadState();
-        if (draft) Object.assign(state, draft);
+        if (draft) {
+          state.meta = draft.meta;
+          const target = state.lists.find((l) => l.id === adminListId);
+          target.name = draft.name; target.registries = draft.registries; target.items = draft.items;
+        }
       }
     }
     closeBuy();
@@ -584,36 +661,41 @@ async function tryAdminLogin(password) {
   if (localMode || isLocalHost) {
     // Confirm the API really is absent before trusting the local password.
     try {
-      await api("/admin/verify", { method: "POST", headers: { "x-admin-password": password } });
+      const data = await api("/admin/verify", { method: "POST", headers: { "x-admin-password": password } });
       adminPassword = password;
+      adminListId = data.adminListId || "list1";
       localMode = false;
       return true;
     } catch (err) {
       if (!isLocalHost) throw err;
       if (/wrong admin password|not set up/i.test(err.message)) throw err;
-      if (password !== LOCAL_ADMIN_PASSWORD) {
-        throw new Error("Wrong password. (Local preview password is: admin)");
+      if (!LOCAL_ADMIN_PASSWORDS[password]) {
+        throw new Error("Wrong password. (Local preview: admin = List 1, admin2 = List 2)");
       }
       localMode = true;
       $("localBanner").hidden = false;
       adminPassword = password;
+      adminListId = LOCAL_ADMIN_PASSWORDS[password];
       return true;
     }
   }
-  await api("/admin/verify", { method: "POST", headers: { "x-admin-password": password } });
+  const data = await api("/admin/verify", { method: "POST", headers: { "x-admin-password": password } });
   adminPassword = password;
+  adminListId = data.adminListId || "list1";
   return true;
 }
 async function enterAdmin(password) {
   await tryAdminLogin(password);
   isAdmin = true;
+  if (adminListId) currentListId = adminListId; // land on your own list
   sessionStorage.setItem("registry-admin-password", adminPassword);
   $("loginModal").hidden = true;
   await loadState();
-  toast("Admin mode on. Guests never see this view.");
+  toast("Admin mode on for your list. Guests never see this view.");
 }
 function exitAdmin() {
   isAdmin = false;
+  adminListId = null;
   adminPassword = "";
   dirty = false;
   sessionStorage.removeItem("registry-admin-password");
@@ -624,7 +706,7 @@ function exitAdmin() {
 /* ---------- item editor ---------- */
 function openItemEditor(itemId) {
   editingItemId = itemId || null;
-  const item = itemId ? state.items.find((it) => it.id === itemId) : null;
+  const item = itemId ? curList().items.find((it) => it.id === itemId) : null;
   $("itemModalTitle").textContent = item ? "Edit item" : "Add item";
   $("itemName").value = item ? item.name : "";
   $("itemStore").value = item ? item.store : "babylist";
@@ -665,14 +747,14 @@ function saveItemFromEditor() {
     note: $("itemNote").value.trim(),
   };
   if (editingItemId) {
-    const item = state.items.find((it) => it.id === editingItemId);
+    const item = curList().items.find((it) => it.id === editingItemId);
     // A renamed synced item keeps the admin's title across re-syncs.
     if (item && name !== item.name) fields.nameManual = true;
     else if (item) fields.nameManual = Boolean(item.nameManual);
     Object.assign(item, fields);
   } else {
     fields.nameManual = true;
-    state.items.push({
+    curList().items.push({
       id: "item-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7),
       purchasedQty: 0,
       image: "",
@@ -706,15 +788,17 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   document.addEventListener("click", async (event) => {
+    const tab = event.target.closest("[data-list-tab]");
+    if (tab) return switchList(tab.getAttribute("data-list-tab"));
     const buy = event.target.closest("[data-buy]");
     if (buy) return openBuy(buy.getAttribute("data-buy"));
     const edit = event.target.closest("[data-edit]");
     if (edit) return openItemEditor(edit.getAttribute("data-edit"));
     const del = event.target.closest("[data-delete]");
     if (del) {
-      const item = state.items.find((it) => it.id === del.getAttribute("data-delete"));
+      const item = curList().items.find((it) => it.id === del.getAttribute("data-delete"));
       if (item && confirm(`Delete "${item.name}" from the list?`)) {
-        state.items = state.items.filter((it) => it.id !== item.id);
+        curList().items = curList().items.filter((it) => it.id !== item.id);
         markDirty();
         render();
       }
@@ -726,9 +810,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       try {
         if (localMode) {
           const full = localLoad();
-          full.purchases = full.purchases.filter((p) => p.id !== purchaseId);
+          const list = full.lists.find((l) => l.id === adminListId);
+          list.purchases = list.purchases.filter((p) => p.id !== purchaseId);
           localSave(full);
-          state = withCounts(full);
+          state = publicView(full);
         } else {
           const data = await api("/purchase/" + encodeURIComponent(purchaseId), { method: "DELETE", admin: true });
           state = data.state;
@@ -748,6 +833,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   $("adminBtn").addEventListener("click", () => {
     if (isAdmin) {
+      if (!canEdit()) switchList(adminListId);
       $("adminPanel").scrollIntoView({ behavior: "smooth" });
     } else {
       $("loginError").hidden = true;
@@ -778,7 +864,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("itemModal").addEventListener("click", (e) => { if (e.target === $("itemModal")) $("itemModal").hidden = true; });
   $("itemSaveBtn").addEventListener("click", saveItemFromEditor);
 
-  ["metaTitle", "metaDue", "metaShower", "metaNote"].forEach((id) => {
+  ["metaListName", "metaTitle", "metaDue", "metaShower", "metaNote"].forEach((id) => {
     $(id).addEventListener("input", markDirty);
   });
   $("registryEditors").addEventListener("input", markDirty);

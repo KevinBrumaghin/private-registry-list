@@ -4,21 +4,28 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Kevin &amp; Alexis's Baby Registry</title>
-<meta name="description" content="One list for our baby registries: Babylist, Amazon, Target, and Walmart.">
+<meta name="description" content="A joint baby shower gift list — two lists, Babylist, Amazon, Target, and Walmart registries.">
 <meta name="robots" content="noindex, nofollow">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header class="site-header">
+  <div class="woodland" aria-hidden="true">
+    <svg class="deco deco-tree" viewBox="0 0 120 160"><rect x="52" y="92" width="16" height="58" rx="7" fill="#8a5a33"/><circle cx="60" cy="58" r="44" fill="#7fa36b"/><circle cx="34" cy="78" r="28" fill="#93b47e"/><circle cx="88" cy="78" r="28" fill="#6d9459"/><circle cx="48" cy="48" r="5" fill="#d99a2b"/><circle cx="74" cy="66" r="5" fill="#e8b64c"/><circle cx="60" cy="84" r="5" fill="#d99a2b"/></svg>
+    <svg class="deco deco-pot" viewBox="0 0 100 100"><path d="M28 34h44l-4 12c10 6 14 14 12 26-2 14-14 22-30 22S24 86 22 72c-2-12 2-20 12-26z" fill="#c47b3a"/><ellipse cx="50" cy="34" rx="24" ry="8" fill="#8a5a33"/><path d="M30 38c6 8 12-4 18 4s12-6 20 0c-2 8-10 10-18 8s-18-2-20-12z" fill="#e8a93d"/><text x="50" y="78" text-anchor="middle" font-size="13" font-weight="700" fill="#fff7e6" font-family="inherit">HUNNY</text></svg>
+    <svg class="deco deco-bee" viewBox="0 0 90 70"><ellipse cx="34" cy="22" rx="18" ry="11" fill="#dceef7" opacity=".9" transform="rotate(-24 34 22)"/><ellipse cx="58" cy="20" rx="16" ry="10" fill="#dceef7" opacity=".8" transform="rotate(20 58 20)"/><ellipse cx="46" cy="44" rx="26" ry="19" fill="#e8b64c"/><path d="M36 27c4 10 4 24 0 34M52 26c5 11 5 25 0 36" stroke="#5b4632" stroke-width="7" fill="none"/><circle cx="66" cy="40" r="3" fill="#3a2d20"/><path d="M62 50c4 3 9 3 12-1" stroke="#3a2d20" stroke-width="2.5" fill="none" stroke-linecap="round"/></svg>
+    <svg class="deco deco-balloon" viewBox="0 0 80 130"><ellipse cx="40" cy="36" rx="30" ry="36" fill="#c65b4e"/><path d="M40 72l-5 9h10z" fill="#a84a3f"/><path d="M40 81c-8 12 8 18 0 30" stroke="#8a5a33" stroke-width="2.5" fill="none"/><ellipse cx="29" cy="24" rx="8" ry="13" fill="#e08a7d" opacity=".8"/></svg>
+  </div>
   <div class="wrap">
     <div class="header-top">
-      <p class="eyebrow">Baby registry</p>
+      <p class="eyebrow">🍯 A joint baby shower · Hundred Acre Wood</p>
       <button id="adminBtn" class="btn btn-ghost btn-small" type="button">Admin</button>
     </div>
     <h1 id="siteTitle">Kevin &amp; Alexis's Baby Registry</h1>
     <p id="siteDates" class="dates"></p>
     <p id="siteNote" class="note"></p>
     <p id="localBanner" class="local-banner" hidden>Local preview mode — changes are saved in this browser only. On Netlify, the shared list is used instead.</p>
+    <nav id="listTabs" class="list-tabs" aria-label="Choose a list"></nav>
   </div>
 </header>
 
@@ -30,7 +37,7 @@
 
   <section id="adminPanel" class="admin-panel" hidden aria-label="Admin">
     <div class="admin-head">
-      <h2>Admin</h2>
+      <h2 id="adminHeading">Admin</h2>
       <span id="saveState" class="save-state"></span>
       <div class="admin-actions">
         <button id="addItemBtn" class="btn btn-primary btn-small" type="button">+ Add item</button>
@@ -39,9 +46,12 @@
         <button id="logoutBtn" class="btn btn-ghost btn-small" type="button">Log out</button>
       </div>
     </div>
-    <p class="admin-hint">Edit registry links, items, and page text below, then press <strong>Save changes</strong>. <strong>Sync items from registries</strong> saves first, then pulls items automatically from each saved public registry link (best-effort per store — Amazon/Target/Walmart may block it; manual items and purchases are always preserved). Guests only ever see the public list — never buyer names or editing controls.</p>
+    <p class="admin-hint">You're editing YOUR list only — rename it above, edit its registry links, items, and page text below, then press <strong>Save changes</strong>. <strong>Sync items from registries</strong> saves first, then pulls items automatically from each saved public registry link (best-effort per store — Amazon/Target/Walmart may block it; manual items and purchases are always preserved). Guests only ever see the public list — never buyer names or editing controls.</p>
     <div id="syncResults" class="sync-results" hidden></div>
     <div class="admin-grid">
+      <label>Your list name (big tab label)
+        <input id="metaListName" type="text" maxlength="80" placeholder="e.g. Kevin &amp; Alexis">
+      </label>
       <label>Page title
         <input id="metaTitle" type="text" maxlength="120">
       </label>

@@ -1,7 +1,10 @@
 # Kevin & Alexis's Baby Registry
 
-One public gift list that links out to all four registries — **Babylist, Amazon,
-Target, and Walmart** — with a private password admin for Kevin & Alexis.
+A **joint baby shower** site with **two independent gift lists** (two big tabs
+at the top), each linking out to its own **Babylist, Amazon, Target, and
+Walmart** registries, each with its **own password admin**. Winnie-the-Pooh
+inspired Hundred Acre Wood honey styling (original artwork drawn in CSS/SVG —
+no Disney images).
 
 - **Guests** (anyone with the public link) see the list, filter/search it, click
   **Buy at …** on an item, and get a simple popup: open the link (the guest
@@ -9,10 +12,11 @@ Target, and Walmart** — with a private password admin for Kevin & Alexis.
   back, mark it as purchased, and leave their name. Guests have **no editing controls**, and
   buyer names are never sent to guest browsers — they only see how many of each
   item are still needed.
-- **Admin** (Kevin/Alexis) logs in with a password to edit items, registry links,
-  and page text, see who bought what, and remove a purchase if someone marks the
-  wrong thing. Pressing **Save changes** publishes the update to the public list
-  immediately — the public link always shows the saved version.
+- **Admins** — List 1 and List 2 each have their own admin password. An admin
+  can only edit/sync their own list and only sees buyer names for their own
+  list (enforced on the server). Each admin renames their list in their admin
+  panel; that name is the big tab label guests see. Pressing **Save changes**
+  publishes the update immediately.
 
 ## Deploy on Netlify (one time)
 
@@ -24,9 +28,12 @@ Target, and Walmart** — with a private password admin for Kevin & Alexis.
    you can accept the defaults.
 3. Before (or right after) the first deploy, set the admin password:
    **Site configuration → Environment variables → Add a variable**
-   - Key: `ADMIN_PASSWORD`
-   - Value: a password only you and Alexis know. It is checked server-side and
-     is **not** stored in this repo.
+   - Key: `ADMIN_PASSWORD` — password for the **List 1** admin.
+   - Key: `ADMIN_PASSWORD_2` — password for the **List 2** admin. Use a
+     **different** password from List 1 (if both are the same value, List 1
+     matches first). If `ADMIN_PASSWORD_2` is not set, List 2's public tab
+     still works but its admin login is disabled with an explanatory message.
+   - Values are checked server-side and are **not** stored in this repo.
    - If you add it after deploying, trigger **Deploys → Trigger deploy → Deploy
      site** once so the function picks it up. Until this variable is set, admin
      login is disabled with an explanatory error — the public list still works.
@@ -41,6 +48,18 @@ Data (items, registry links, purchases) is stored in **Netlify Blobs**
 site never wipes the list.
 
 ## Using it
+
+### Two lists, two admins, tab links
+- Guests tap the **two large tabs** at the top to switch lists. Share a direct
+  link to one family's tab with `?list=1` or `?list=2` on the site URL
+  (e.g. `https://your-site.netlify.app/?list=2`).
+- Each admin logs in with their own password (Admin button), lands on their
+  own list, and sets **Your list name (big tab label)** at the top of the
+  admin panel, then **Save changes**. Registry links, items, sync, and buyer
+  names are all per-list; the page title/dates/welcome note are shared.
+- Existing data from before the two-list update automatically became
+  **List 1** — nothing was lost. List 2 starts empty for the second family
+  to fill in (paste registry links, Save, Sync).
 
 ### Add your registry links
 1. Open the site and click **Admin** (top right), or go to `/#admin`.
@@ -122,7 +141,7 @@ on the server so an item can't be over-purchased.
 Serve the folder with any static server, e.g. `npx serve .` or
 `python3 -m http.server`, and open `http://localhost:…`. With no API available
 on localhost, the app runs in a local preview mode stored in your browser
-(admin password: `admin`). This fallback **only** activates on
+(admin passwords: `admin` = List 1, `admin2` = List 2). This fallback **only** activates on
 localhost/file URLs — never on the real site.
 
 ## Files
