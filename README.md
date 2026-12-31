@@ -102,7 +102,14 @@ site never wipes the list.
 **Honest limits — sync is best-effort per store:**
 - Registries must be **public/shareable**; a private or sign-in-only registry
   can't be read (the site never logs in as you and never solves CAPTCHAs).
-- **Babylist** public registries are the most reliable. **Amazon, Target, and
+- **Babylist:** paste the Share link (`my.babylist.com/<name>`, the
+  `babylist.com/list/<name>` form also works) into both Babylist boxes.
+  Private/hidden is fine — guests and Sync use the direct link — but a
+  **registry password blocks Sync**, so leave password protection off
+  (Settings > Visibility & privacy). Babylist sometimes refuses server
+  fetches with a generic "Something's Missing" error; if the link loads
+  in an incognito/private window with no login, the list is fine — try
+  Sync again later or add items manually. **Amazon, Target, and
   Walmart often block fetches from server/datacenter IPs** (like Netlify's)
   or demand a robot check, so their sync may fail with a "blocked" message
   even with a correct link. That's the store, not your setup.

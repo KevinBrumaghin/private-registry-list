@@ -509,7 +509,7 @@ function renderAdminEditors() {
       <label>${esc(r.name)} sync link (items are pulled from here)
         <input type="url" data-registry-url="${esc(r.id)}" value="${esc(r.url || "")}"
                placeholder="https://… public ${esc(r.name)} registry URL">
-        <span class="sync-meta">The public/shareable registry page Sync reads items from.${r.id === "target" ? " For Target, the Share link works in both boxes — either target.com/gift-registry/gift/<name> or …/giftgiver?registryId=…. Sync pulls Target items through Target\u2019s registry API (the page itself is a JS shell with no items in it)." : ""}</span>
+        <span class="sync-meta">The public/shareable registry page Sync reads items from.${r.id === "babylist" ? " For Babylist, paste the Share link (my.babylist.com/<name>) in both boxes and make sure no registry password is set — a password blocks Sync even with the right link." : ""}${r.id === "target" ? " For Target, the Share link works in both boxes — either target.com/gift-registry/gift/<name> or …/giftgiver?registryId=…. Sync pulls Target items through Target\u2019s registry API (the page itself is a JS shell with no items in it)." : ""}</span>
       </label>
       <label>${esc(r.name)} guest list link (where buy buttons send people)
         <input type="url" data-registry-guest-url="${esc(r.id)}" value="${esc(r.guestUrl || "")}"

@@ -183,7 +183,8 @@ function stableImportedId(store, url, name) {
 function parsePrice(value) {
   if (value == null || value === "") return null;
   if (typeof value === "object") {
-    return parsePrice(value.amount ?? value.value ?? value.price ?? value.currentPrice);
+    if (value.cents != null) { const c=Number(value.cents); return Number.isFinite(c)&&c>0?Math.round(c)/100:null; }
+    return parsePrice(value.amount ?? value.value ?? value.price ?? value.currentPrice ?? value.current_price);
   }
   const num = Number(String(value).replace(/[^0-9.]/g, ""));
   if (!Number.isFinite(num) || num <= 0 || num > 100000) return null;
@@ -218,6 +219,8 @@ const GENERIC_TITLES = new Set([
   "skip to main content", "skip to content", "menu", "close menu",
   "back to top", "see more", "show more", "show less", "read more",
   "departments", "categories", "browse", "explore", "discover",
+  "amazon baby registry", "target baby registry", "walmart baby registry",
+  "pottery barn kids baby registry", "other baby registries", "i purchased this",
   "amazon business", "amazon business card", "business card",
   "business prime", "amazon prime card", "prime card", "credit card",
   "store card", "rewards card",
@@ -447,32 +450,47 @@ function productFromObject(obj, store) {
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
   const name = firstString(obj, [
     "name", "title", "productName", "itemName", "productTitle", "displayName",
+    "product_name", "item_name", "display_name", "label",
   ]);
+  // Babylist marks bought items in the same payload; never re-import a
+  // purchased item as still-needed.
+  if (store === "babylist" && (obj.purchased === true || obj.is_purchased === true ||
+      /^(purchased|completed|fulfilled)$/i.test(String(obj.status || obj.state || "")))) {
+    return null;
+  }
   if (!cleanTitle(name) || isJunkTitle(name)) return null;
 
   const offers = Array.isArray(obj.offers) ? obj.offers[0] : obj.offers;
   let price = parsePrice(
     obj.price ?? obj.currentPrice ?? obj.salePrice ?? obj.priceAmount ??
+    obj.current_price ?? obj.sale_price ?? obj.lowest_price ?? obj.min_price ??
+    obj.retail_price ?? obj.amount ??
     (offers && (offers.price ?? offers.lowPrice)) ??
     (obj.priceInfo && (obj.priceInfo.currentPrice ?? obj.priceInfo.price)) ??
     (obj.pricing && (obj.pricing.currentPrice ?? obj.pricing.price))
   );
-  if (price === null && (obj.priceCents != null || obj.currentPriceCents != null)) {
-    const cents = Number(obj.priceCents ?? obj.currentPriceCents);
+  if (price === null && (obj.priceCents != null || obj.currentPriceCents != null ||
+      obj.price_cents != null || obj.current_price_cents != null)) {
+    const cents = Number(obj.priceCents ?? obj.currentPriceCents ??
+      obj.price_cents ?? obj.current_price_cents);
     if (Number.isFinite(cents) && cents > 0) price = Math.round(cents) / 100;
   }
 
   const url = firstString(obj, [
     "url", "productUrl", "itemUrl", "link", "href", "permalink",
-    "canonicalUrl", "pdpUrl",
+    "canonicalUrl", "pdpUrl", "product_url", "retailer_url", "buy_url",
+    "external_url", "store_url", "link_url",
   ]);
   const buyUrl = firstString(obj, [
     "buyUrl", "addToCartUrl", "registryUrl", "registryItemUrl", "giftUrl",
   ]) || url;
   const image = obj.image ?? obj.imageUrl ?? obj.image_url ?? obj.thumbnail ??
-    obj.thumbnailUrl ?? obj.images ?? obj.imageUrls;
+    obj.thumbnailUrl ?? obj.images ?? obj.imageUrls ?? obj.primary_image_url ??
+    obj.photo_url ?? obj.thumbnail_url ?? obj.picture_url ?? obj.image_src;
   const qtyNeeded = obj.quantityNeeded ?? obj.qtyNeeded ?? obj.desiredQuantity ??
     obj.quantityRequested ?? obj.requestedQuantity ?? obj.needed ??
+    obj.quantity_needed ?? obj.quantity_desired ?? obj.desired_qty ??
+    obj.needed_quantity ?? obj.still_needed ?? obj.needs ??
     obj.quantity ?? obj.qty;
 
   if (url && isJunkUrl(url) && !isProductUrl(store, url)) return null;
@@ -483,7 +501,9 @@ function productFromObject(obj, store) {
   // an ASIN (in the URL or a field) is required there.
   const asin = obj.asin ?? obj.ASIN;
   const hasId = asin != null || obj.tcin != null || obj.sku != null ||
-    obj.productId != null || obj.itemId != null || obj.upc != null;
+    obj.productId != null || obj.itemId != null || obj.upc != null ||
+    obj.product_id != null || obj.item_id != null || obj.variant_id != null;
+  const registryItemId = obj.registry_item_id ?? obj.registryItemId ?? null;
   const productUrl = isProductUrl(store, url);
   const priceAndImage = price !== null && Boolean(image);
   let hasSignal;
@@ -497,8 +517,14 @@ function productFromObject(obj, store) {
   } else if (store === "walmart") {
     hasSignal = productUrl || (hasId && (price !== null || Boolean(image))) || priceAndImage;
   } else {
-    // Babylist items often link out to other retailers.
-    hasSignal = productUrl || priceAndImage || (hasId && (price !== null || Boolean(image))) ||
+    // Babylist items often link out to other retailers, and a Babylist
+    // Shop item added by hand may expose no price/image in the payload —
+    // a registry-item id, or a name with any of price/image/link, is a
+    // real signal there (nav labels are already junk-filtered).
+    hasSignal = productUrl || priceAndImage ||
+      (hasId && (price !== null || Boolean(image))) ||
+      registryItemId != null ||
+      (Boolean(url) && (price !== null || Boolean(image))) ||
       String(obj["@type"] || "").toLowerCase() === "product" && price !== null;
   }
   if (!hasSignal) return null;
@@ -547,6 +573,22 @@ function extractScriptJson(html) {
     if (assign && assign[1].length < 2_000_000) {
       try { blobs.push(JSON.parse(assign[1])); } catch { /* not JSON */ }
     }
+  }
+  return blobs;
+}
+
+// Rails/React pages (Babylist) embed registry data in data-* attributes
+// (data-react-props etc.) instead of script tags. Pull those JSON blobs
+// too — entity-decoded, size-capped, parse failures ignored.
+function extractDataAttrJson(html) {
+  const blobs = [];
+  const attrPattern = /\bdata-(?:react-)?(?:props|registry|items|page|initial-state|state)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+  let match;
+  while ((match = attrPattern.exec(html)) !== null) {
+    const raw = decodeEntities(match[1] || match[2] || "").trim();
+    if (!raw || raw.length > 2_000_000 || !(raw.startsWith("{") || raw.startsWith("["))) continue;
+    try { blobs.push(JSON.parse(raw)); } catch { /* not JSON */ }
+    if (blobs.length >= 20) break;
   }
   return blobs;
 }
@@ -643,6 +685,64 @@ function extractHtmlLinks(html, store, baseUrl) {
   return found;
 }
 
+// Babylist guest-page cards: title heading, retailer/Babylist icon,
+ // price, "I purchased this" button. The product anchor is often just
+ // the image or an icon, so the generic link extractor (title must be in
+ // the anchor) misses real items. Walk each "I purchased this" card
+ // backwards for its title/price/image/link instead. The Purchased
+ // section at the bottom is cut first so bought gifts never re-import.
+export function extractBabylistCards(html, baseUrl) {
+  let text = String(html || "");
+  const purchasedAt = text.search(/>\s*(?:All\s+)?Purchased(?:\s+Gifts)?\s*</i);
+  if (purchasedAt > 0) text = text.slice(0, purchasedAt);
+  const found = [];
+  const marker = /I purchased this/gi;
+  let match;
+  let prevEnd = 0;
+  while ((match = marker.exec(text)) !== null) {
+    const start = Math.max(prevEnd, match.index - 6000);
+    const chunk = text.slice(start, match.index);
+    prevEnd = match.index + match[0].length;
+
+    // Title: last heading in the card, else last titled anchor / img alt.
+    let title = "";
+    const headings = [...chunk.matchAll(/<h[2-5]\b[^>]*>([\s\S]*?)<\/h[2-5]>/gi)];
+    for (let i = headings.length - 1; i >= 0 && !title; i -= 1) {
+      title = cleanTitle(headings[i][1]);
+    }
+    const anchors = [...chunk.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)];
+    let href = "";
+    for (let i = anchors.length - 1; i >= 0; i -= 1) {
+      const candidate = attr(anchors[i][1], "href");
+      if (!candidate || isJunkUrl(candidate, baseUrl)) continue;
+      if (!title) {
+        const imgTag = (anchors[i][2].match(/<img\b[^>]*>/i) || [""])[0];
+        title = cleanTitle(attr(anchors[i][1], "aria-label")) ||
+          cleanTitle(attr(anchors[i][1], "title")) ||
+          cleanTitle(imgTag ? attr(imgTag, "alt") : "") ||
+          cleanTitle(anchors[i][2]);
+      }
+      // Prefer a Babylist /gp/ product link, then any retailer link.
+      if (/\/gp\/[^/]+/i.test(candidate)) { href = candidate; break; }
+      if (!href && /^https?:\/\//i.test(candidate)) href = candidate;
+    }
+    if (!title || isJunkTitle(title)) continue;
+    const priceMatch = chunk.match(/\$\s?(\d{1,4}(?:,\d{3})*(?:\.\d{2})?)/);
+    const needsMatch = chunk.match(/(?:needs?|still needs?)\s*:?\s*(\d{1,2})\b/i);
+    const image = imageFromChunk(chunk, chunk.length);
+    found.push({
+      name: title,
+      url: href,
+      buyUrl: href,
+      price: priceMatch ? priceMatch[1].replace(/,/g, "") : null,
+      image,
+      qtyNeeded: needsMatch ? Number(needsMatch[1]) : 1,
+    });
+    if (found.length >= MAX_ITEMS_PER_STORE) break;
+  }
+  return found;
+}
+
 /* ---------------- parse one registry page ---------------- */
 
 export function parseRegistryHtml(html, store, baseUrl) {
@@ -652,8 +752,12 @@ export function parseRegistryHtml(html, store, baseUrl) {
   for (const blob of extractScriptJson(text)) {
     walkJson(blob, raw, { nodes: 20000 }, store);
   }
+  for (const blob of extractDataAttrJson(text)) {
+    walkJson(blob, raw, { nodes: 20000 }, store);
+  }
   // HTML links supplement (or replace) whatever JSON gave us.
   raw.push(...extractHtmlLinks(text, store, baseUrl));
+  if (store === "babylist") raw.push(...extractBabylistCards(text, baseUrl));
 
   const items = [];
   const seen = new Set();
@@ -799,6 +903,7 @@ function browserHeaders(store, cookies) {
     "sec-fetch-user": "?1",
   };
   if (store === "target") headers.referer = "https://www.target.com/";
+  if (store === "babylist") headers.referer = "https://www.babylist.com/";
   if (cookies && cookies.size) {
     headers.cookie = [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
   }
@@ -913,6 +1018,9 @@ export function blockedError(store, detail = "") {
   if (store === "target") {
     return `Target blocked the sync request${suffix} — Target loads registry items through its app API and rejected that request from this server. Your list may still be public (if the link loads in an incognito/private window with no login, it is); this is not a login problem. Try Sync again later, or add Target items manually.`;
   }
+  if (store === "babylist") {
+    return `Babylist refused the sync request${suffix}. Babylist returns this same refusal when a registry is password-protected, when the link is wrong/old, and when it bot-blocks server fetches — your list may still be fine for guests. Check: paste the Share link (my.babylist.com/<name>) into both Babylist boxes, make sure no registry password is set (Settings > Visibility & privacy), and test the link in an incognito/private window with no login. If it loads there, try Sync again later, or add Babylist items manually.`;
+  }
   return `${label} blocked the automatic fetch${suffix}. Your list may still be public — this is the store blocking server fetches. Try the Share/guest-view link in both link boxes, or add items manually.`;
 }
 
@@ -920,6 +1028,9 @@ export function notFoundError(store) {
   const label = storeLabel(store);
   if (store === "target") {
     return "Target registry not found or private. Use the Share button link (target.com/gift-registry/giftgiver?registryId=…) in both Target boxes and test it in an incognito/private window — it should load with no login.";
+  }
+  if (store === "babylist") {
+    return "Babylist registry not found. Paste the Share link (my.babylist.com/<name>) into both Babylist boxes — if you renamed the registry, old links stop working — and test it in an incognito/private window with no login.";
   }
   return `${label} registry not found or private — check the link is the public/shareable Share link.`;
 }
@@ -931,6 +1042,9 @@ export function notFoundError(store) {
 export function classifyEmptyPage(html) {
   const text = String(html || "").slice(0, 300000);
   if (/captcha|px-captcha|are you a robot|robot check|verify you are human|unusual traffic|access denied|request blocked|bot detection|akamai|security check|please verify/i.test(text)) {
+    return "blocked";
+  }
+  if (/something'?s missing|we can'?t find what you'?re looking for/i.test(text)) {
     return "blocked";
   }
   if (/registry (is )?private|this registry is private|registry not found|couldn'?t find (that|the|your) registry|registry (has been )?(removed|deleted)|page not found/i.test(text)) {
@@ -967,6 +1081,32 @@ function targetGiftSlug(value) {
   }
 }
 
+const BABYLIST_RESERVED = new Set([
+  "gp", "list", "find", "hello-baby", "shop", "registry", "registries",
+  "login", "sign-in", "signup", "settings", "account", "cart", "checkout",
+  "search", "guides", "about", "help", "privacy", "terms",
+]);
+
+// Babylist share links come in two forms for the same registry:
+// my.babylist.com/<slug> (canonical guest page) and
+// babylist.com/list/<slug>. Extract the slug from either.
+export function babylistSlug(value) {
+  try {
+    const parsed = new URL(String(value || ""));
+    if (!/(^|\.)babylist\.com$/i.test(parsed.hostname)) return "";
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    let slug = "";
+    if (parts.length >= 2 && parts[0].toLowerCase() === "list") slug = parts[1];
+    else if (parts.length === 1) slug = parts[0];
+    slug = decodeURIComponent(slug || "");
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(slug)) return "";
+    if (BABYLIST_RESERVED.has(slug.toLowerCase())) return "";
+    return slug;
+  } catch {
+    return "";
+  }
+}
+
 // Ordered, deduped, validated URLs to try for one registry. The sync link
 // may be an owner/manage URL while the guest link is the real share link
 // (or vice versa), so sync tries both, plus Target's normalized
@@ -986,6 +1126,16 @@ export function candidateRegistryUrls(store, registry) {
       const slug = targetGiftSlug(source);
       if (slug) raw.push(`https://www.target.com/gift-registry/gift/${encodeURIComponent(slug)}`);
     }
+  } else if (store === "babylist") {
+    // Canonical guest form first, then the /list/ form, then whatever
+    // was pasted — one form being refused doesn't end the sync.
+    const slug = babylistSlug(syncUrl) || babylistSlug(guestUrl);
+    if (slug) {
+      raw.push(`https://my.babylist.com/${encodeURIComponent(slug)}`);
+      raw.push(`https://www.babylist.com/list/${encodeURIComponent(slug)}`);
+    }
+    if (syncUrl) raw.push(syncUrl);
+    if (guestUrl) raw.push(guestUrl);
   } else {
     if (syncUrl) raw.push(syncUrl);
     if (guestUrl) raw.push(guestUrl);
@@ -1357,7 +1507,9 @@ export async function syncRegistries(state, fetchImpl = fetch, now = new Date())
               status: "no-items",
               error: store === "target"
                 ? "No items found on that Target page. Paste the Share link (target.com/gift-registry/giftgiver?registryId=…) into both Target boxes, test it in an incognito/private window, then Sync again — or add items manually."
-                : "No items found on that page. Make sure the link is the public/shareable Share link, or add items manually.",
+                : store === "babylist"
+                  ? "No items found on that Babylist page. Paste the Share link (my.babylist.com/<name>) into both Babylist boxes, make sure no registry password is set, test the link in an incognito/private window, then Sync again — or add items manually."
+                  : "No items found on that page. Make sure the link is the public/shareable Share link, or add items manually.",
             };
       if (!failure || attempt.status === "blocked") failure = attempt;
     }
