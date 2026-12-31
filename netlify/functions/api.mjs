@@ -8,6 +8,12 @@
 //   PUT    /api/state            admin only — save registries / items / page text
 //   DELETE /api/purchase/:id     admin only — remove one purchase record
 //   POST   /api/admin/sync       admin only — pull items from saved registry links
+//   POST   /api/admin/import-babylist  admin only — Babylist items imported
+//          from the admin's own browser (bookmarklet on babylist.com, or
+//          paste import in the admin panel). Babylist bot-blocks server
+//          fetches, so this is the reliable Babylist path. Cross-origin
+//          POSTs are accepted only from Babylist origins; the admin
+//          password determines which list receives the items.
 //   GET    /api/image/:list/:slot  public custom decoration image
 //   POST   /api/admin/image/:list/:slot   admin (own list) upload PNG/JPG/WebP <=2MB
 //   DELETE /api/admin/image/:list/:slot   admin (own list) remove image
@@ -17,7 +23,10 @@
 
 import { getStore } from "@netlify/blobs";
 import { timingSafeEqual } from "node:crypto";
-import { syncRegistries, validateGuestUrl } from "../lib/registry-sync.mjs";
+import {
+  syncRegistries, validateGuestUrl,
+  normalizeBabylistImport, parseBabylistPaste, importBabylistIntoList,
+} from "../lib/registry-sync.mjs";
 
 const STORE_NAME = "registry";
 const STATE_KEY = "state.json";
@@ -189,11 +198,41 @@ export function migrateState(state) {
   };
 }
 
-function json(body, status = 200) {
+function json(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
+    headers: { "content-type": "application/json", "cache-control": "no-store", ...extraHeaders },
   });
+}
+
+// Babylist bookmarklet CORS: the bookmarklet runs on the admin's Babylist
+// registry page and POSTs here cross-origin. Only Babylist origins (plus
+// this site itself, for paste import) may call the import route; the admin
+// password is still required and determines the target list.
+const BABYLIST_ORIGINS = new Set([
+  "https://babylist.com",
+  "https://www.babylist.com",
+  "https://my.babylist.com",
+]);
+function importOriginKind(req) {
+  const origin = req.headers.get("origin") || "";
+  if (!origin) return "none"; // same-origin / non-browser caller
+  if (BABYLIST_ORIGINS.has(origin)) return "babylist";
+  try {
+    if (origin === new URL(req.url).origin) return "self";
+  } catch { /* fall through */ }
+  return "other";
+}
+function corsHeaders(req) {
+  const origin = req.headers.get("origin") || "";
+  if (!BABYLIST_ORIGINS.has(origin)) return {};
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-methods": "POST, OPTIONS",
+    "access-control-allow-headers": "content-type, x-admin-password",
+    "access-control-max-age": "600",
+    vary: "Origin",
+  };
 }
 
 let storeOverride = null;
@@ -477,6 +516,72 @@ export default async (req) => {
       // failed stores' items are untouched by the merge logic.
       await saveState(state);
       return json({ ok: true, adminListId: auth.listId, results, state: adminState(state, auth.listId) });
+    }
+
+    if (route === "/admin/import-babylist" && method === "OPTIONS") {
+      if (importOriginKind(req) !== "babylist") return json({ error: "Origin not allowed." }, 403);
+      return new Response(null, { status: 204, headers: corsHeaders(req) });
+    }
+
+    if (route === "/admin/import-babylist" && method === "POST") {
+      const cors = corsHeaders(req);
+      const originKind = importOriginKind(req);
+      if (originKind === "other") {
+        return json({ error: "Babylist import only accepts requests from Babylist or this site." }, 403);
+      }
+      const auth = isAdmin(req);
+      if (!auth.ok) { const e = adminAuthError(auth); return json({ error: e.error }, e.status, cors); }
+      const body = await req.json().catch(() => null);
+      if (!body || typeof body !== "object") {
+        return json({ error: "Import data was not readable. Try the bookmarklet or paste again." }, 400, cors);
+      }
+      const state = await loadState();
+      const list = state.lists.find((l) => l.id === auth.listId);
+      const registry = (list.registries || []).find((r) => r.id === "babylist");
+      const baseUrl = (registry && (registry.guestUrl || registry.url)) || "https://my.babylist.com/";
+
+      let imported = [];
+      if (Array.isArray(body.items)) {
+        imported = normalizeBabylistImport(body.items, baseUrl);
+      } else if (typeof body.paste === "string") {
+        if (body.paste.length > 3_000_000) {
+          return json({ error: "That paste is too large. Copy just the registry page and try again." }, 400, cors);
+        }
+        imported = parseBabylistPaste(body.paste, baseUrl);
+      } else {
+        return json({ error: "Nothing to import — no items were sent." }, 400, cors);
+      }
+
+      // Preview (paste import): report what was found, save nothing.
+      if (body.preview) {
+        return json({
+          ok: true, preview: true, count: imported.length,
+          items: imported.map((it) => ({ name: it.name, price: it.price, qtyNeeded: it.qtyNeeded })),
+        }, 200, cors);
+      }
+      // A 0-item import must never wipe existing Babylist items.
+      if (!imported.length) {
+        return json({
+          error: "No Babylist items were found in that import, so nothing was changed. " +
+            "Make sure you're on your Babylist registry page with the items visible (scroll so they load), then try again.",
+        }, 400, cors);
+      }
+      const result = importBabylistIntoList(list, imported);
+      await saveState(state);
+      const summary = {
+        ok: true,
+        adminListId: auth.listId,
+        listName: list.name,
+        count: result.count,
+        added: result.added,
+        updated: result.updated,
+        removed: result.removed,
+        keptPurchased: result.keptPurchased,
+      };
+      // Bookmarklet (cross-origin) gets the summary only; the admin panel
+      // paste import gets fresh state to re-render.
+      if (originKind === "babylist") return json(summary, 200, cors);
+      return json({ ...summary, state: adminState(state, auth.listId) }, 200, cors);
     }
 
     if (route.startsWith("/purchase/") && method === "DELETE") {

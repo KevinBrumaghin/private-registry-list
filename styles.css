@@ -183,6 +183,12 @@ input, select, textarea {
 .registry-editor { min-width: 0; }
 .registry-editor h4 { margin: 10px 0 4px; }
 .registry-editor label { display: block; margin-bottom: 8px; }
+.babylist-import { min-width: 0; }
+.babylist-import label { display: block; margin: 10px 0 8px; }
+.babylist-import textarea { width: 100%; }
+.import-steps { margin: 6px 0 12px; padding-left: 22px; }
+.import-steps li { margin: 6px 0; }
+.import-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 12px; }
 
 /* ---- Winnie-the-Pooh-inspired woodland honey theme (original styling) ---- */
 :root {

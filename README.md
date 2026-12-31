@@ -103,13 +103,13 @@ site never wipes the list.
 - Registries must be **public/shareable**; a private or sign-in-only registry
   can't be read (the site never logs in as you and never solves CAPTCHAs).
 - **Babylist:** paste the Share link (`my.babylist.com/<name>`, the
-  `babylist.com/list/<name>` form also works) into both Babylist boxes.
-  Private/hidden is fine — guests and Sync use the direct link — but a
-  **registry password blocks Sync**, so leave password protection off
-  (Settings > Visibility & privacy). Babylist sometimes refuses server
-  fetches with a generic "Something's Missing" error; if the link loads
-  in an incognito/private window with no login, the list is fine — try
-  Sync again later or add items manually. **Amazon, Target, and
+  `babylist.com/list/<name>` form also works) into both Babylist boxes,
+  and leave registry password protection off (Settings > Visibility &
+  privacy). **Babylist bot-blocks server fetches** (403 from datacenter
+  IPs, homepage included), so server Sync usually cannot read it even
+  when the list is public and loads fine in incognito. Use **Import
+  from Babylist** in the admin panel instead (next section) — it reads
+  the registry in your own browser. **Amazon, Target, and
   Walmart often block fetches from server/datacenter IPs** (like Netlify's)
   or demand a robot check, so their sync may fail with a "blocked" message
   even with a correct link. That's the store, not your setup.
@@ -127,6 +127,28 @@ site never wipes the list.
 - A failed store never wipes its existing items and never blocks the other
   stores. **Manual add/edit remains the fallback** for anything sync misses,
   and prices/quantities only appear when the registry page exposes them.
+
+### Import from Babylist (bookmarklet / paste)
+Babylist blocks this site's server, so Babylist items import from your
+own browser, where Babylist loads fine. In the admin panel's **Import
+from Babylist** section:
+
+- **Desktop bookmarklet (easiest):** drag the **🍯 Import Babylist
+  items** button to your bookmarks bar (desktop Chrome is easiest; if
+  dragging doesn't work, copy the bookmarklet code and save it as a new
+  bookmark's address). Open your Babylist registry page, scroll so all
+  items load, click the bookmark, and enter your admin password when
+  asked. It extracts the items (title, price, quantity needed, image,
+  product/retailer link; purchased gifts excluded) and sends them to
+  this site. Repeat any time your Babylist list changes.
+- **Phone paste:** open your Babylist registry, select all and copy the
+  page, paste it into **Paste Babylist page** in admin, press **Preview
+  paste** to check the count, then **Import pasted items** to confirm.
+
+Your admin password decides which list receives the items — each admin
+imports only into their own list. Importing replaces previously
+imported Babylist items but preserves manual items, purchases, and your
+title/category edits. An import that finds 0 items changes nothing.
 
 ### Edit your page text
 In **Page text (your list)**, each admin can edit every guest-facing line for

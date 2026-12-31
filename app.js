@@ -503,13 +503,14 @@ function renderAdminEditors() {
   $("textEmptyMessage").value = text.emptyMessage;
   $("textFooter").value = text.footer;
   renderImageEditors();
+  renderBabylistImport();
   $("registryEditors").innerHTML = curList().registries.map((r) => `
     <div class="registry-editor">
       <h4>${esc(r.name)}</h4>
       <label>${esc(r.name)} sync link (items are pulled from here)
         <input type="url" data-registry-url="${esc(r.id)}" value="${esc(r.url || "")}"
                placeholder="https://… public ${esc(r.name)} registry URL">
-        <span class="sync-meta">The public/shareable registry page Sync reads items from.${r.id === "babylist" ? " For Babylist, paste the Share link (my.babylist.com/<name>) in both boxes and make sure no registry password is set — a password blocks Sync even with the right link." : ""}${r.id === "target" ? " For Target, the Share link works in both boxes — either target.com/gift-registry/gift/<name> or …/giftgiver?registryId=…. Sync pulls Target items through Target\u2019s registry API (the page itself is a JS shell with no items in it)." : ""}</span>
+        <span class="sync-meta">The public/shareable registry page Sync reads items from.${r.id === "babylist" ? " For Babylist, paste the Share link (my.babylist.com/<name>) in both boxes. Babylist blocks server Sync even for public lists, so import Babylist items with the bookmarklet/paste section below." : ""}${r.id === "target" ? " For Target, the Share link works in both boxes — either target.com/gift-registry/gift/<name> or …/giftgiver?registryId=…. Sync pulls Target items through Target\u2019s registry API (the page itself is a JS shell with no items in it)." : ""}</span>
       </label>
       <label>${esc(r.name)} guest list link (where buy buttons send people)
         <input type="url" data-registry-guest-url="${esc(r.id)}" value="${esc(r.guestUrl || "")}"
@@ -808,6 +809,150 @@ async function syncFromRegistries() {
   } finally {
     btn.disabled = false;
     btn.textContent = "Sync items from registries";
+  }
+}
+
+/* ---------- Babylist browser import (bookmarklet + paste) ----------
+   Babylist bot-blocks server fetches, so Babylist items import from the
+   admin's own browser: the bookmarklet below runs on their Babylist
+   registry page, extracts the items from the page, and POSTs them to
+   this site's API (admin password determines which list). Paste import
+   is the phone fallback. */
+function babylistBookmarkletCode() {
+  const origin = location.origin && location.origin !== "null" ? location.origin : "";
+  const script = `(async()=>{
+var ORIGIN=${JSON.stringify(origin)};
+function txt(e){return ((e&&e.innerText)||(e&&e.textContent)||"").replace(/\\s+/g," ").trim()}
+var purchasedHead=null;
+document.querySelectorAll("h1,h2,h3,h4,h5").forEach(function(h){if(/^(all\\s+)?purchased(\\s+gifts)?$/i.test(txt(h)))purchasedHead=h});
+function afterPurchased(el){return !!(purchasedHead&&(purchasedHead.compareDocumentPosition(el)&4))}
+function cardFor(marker){
+  var card=marker;
+  for(var d=0;d<8;d++){
+    var parent=card.parentElement;
+    if(!parent)break;
+    var count=0;
+    parent.querySelectorAll("button,a").forEach(function(e){if(/^i purchased this$/i.test(txt(e)))count++});
+    if(count>1)break;
+    card=parent;
+  }
+  return card;
+}
+function extract(card){
+  var title="";
+  var heads=card.querySelectorAll("h2,h3,h4,h5");
+  for(var i=0;i<heads.length&&!title;i++){var t=txt(heads[i]);if(t.length>=3&&!/purchased/i.test(t))title=t}
+  var img=card.querySelector("img");
+  if(!title&&img)title=(img.alt||"").trim();
+  var links=[];
+  card.querySelectorAll("a[href]").forEach(function(a){
+    if(!title){var lt=(a.getAttribute("aria-label")||a.title||txt(a)||"").trim();if(lt.length>=3&&!/purchased|add to/i.test(lt))title=lt}
+    try{links.push(new URL(a.getAttribute("href"),location.href).href)}catch(e){}
+  });
+  if(!title)return null;
+  var body=txt(card);
+  var priceMatch=body.match(/\\$\\s?(\\d{1,4}(?:,\\d{3})*(?:\\.\\d{2})?)/);
+  var needsMatch=body.match(/(?:still\\s+)?needs?\\s*:?\\s*(\\d{1,2})\\b/i);
+  var url="";
+  for(var j=0;j<links.length;j++){if(/\\/gp\\//i.test(links[j])){url=links[j];break}}
+  if(!url)for(var k=0;k<links.length;k++){if(/^https:\\/\\//i.test(links[k])&&!/babylist\\.com/i.test(links[k])){url=links[k];break}}
+  if(!url)for(var m=0;m<links.length;m++){if(/^https:\\/\\//i.test(links[m])){url=links[m];break}}
+  var image="";
+  if(img){image=img.currentSrc||img.src||"";if(!image&&img.srcset)image=img.srcset.split(",")[0].trim().split(/\\s+/)[0]}
+  return {name:title,price:priceMatch?priceMatch[1].replace(/,/g,""):null,
+    qtyNeeded:needsMatch?Number(needsMatch[1]):1,url:url,image:image};
+}
+var items=[],seen={};
+var markers=[];
+document.querySelectorAll("button,a").forEach(function(e){
+  if(/^i purchased this$/i.test(txt(e))&&!afterPurchased(e))markers.push(e);
+});
+markers.forEach(function(marker){
+  var item=extract(cardFor(marker));
+  if(!item)return;
+  var key=(item.url||item.name).toLowerCase();
+  if(seen[key])return;
+  seen[key]=1;items.push(item);
+});
+if(!items.length){
+  alert("No Babylist items found on this page. Open your Babylist registry page, scroll so the items load, then click the bookmark again.");
+  return;
+}
+var pw=prompt("Found "+items.length+" Babylist item(s). Enter your registry admin password to import them:");
+if(!pw)return;
+try{
+  var res=await fetch(ORIGIN+"/api/admin/import-babylist",{
+    method:"POST",
+    headers:{"content-type":"application/json","x-admin-password":pw},
+    body:JSON.stringify({items:items,sourceUrl:location.href})
+  });
+  var data=await res.json().catch(function(){return{}});
+  if(!res.ok)throw new Error(data.error||("Import failed ("+res.status+")"));
+  alert("Imported "+data.count+" Babylist item(s) to \\""+(data.listName||"your list")+"\\" ("+data.added+" new, "+data.updated+" updated). Refresh your registry site to see them.");
+}catch(err){
+  alert("Babylist import failed: "+err.message+"\\nIf this keeps happening, use the paste import in your site admin panel instead.");
+}
+})();`;
+  return "javascript:" + encodeURI(script.replace(/\n/g, ""));
+}
+function renderBabylistImport() {
+  const link = $("babylistBookmarklet");
+  const code = $("babylistBookmarkletCode");
+  if (!link || !code) return;
+  const href = babylistBookmarkletCode();
+  link.setAttribute("href", href);
+  code.value = href;
+}
+let babylistPastePreviewedFor = "";
+async function babylistPasteAction(previewOnly) {
+  const resultsEl = $("babylistImportResults");
+  const paste = $("babylistPaste").value;
+  resultsEl.hidden = false;
+  if (!paste.trim()) {
+    resultsEl.innerHTML = "<p>Paste your copied Babylist registry page first.</p>";
+    return;
+  }
+  if (localMode || isLocalHost) {
+    resultsEl.innerHTML = "<p><strong>Paste import needs the deployed Netlify site</strong> — local preview has no server to import into.</p>";
+    return;
+  }
+  const doPreview = previewOnly || babylistPastePreviewedFor !== paste;
+  const btn = $(doPreview ? "babylistPastePreviewBtn" : "babylistPasteImportBtn");
+  btn.disabled = true;
+  resultsEl.innerHTML = doPreview ? "<p>Reading paste…</p>" : "<p>Importing…</p>";
+  try {
+    if (!doPreview && !(await saveAdmin({ quiet: true }))) {
+      resultsEl.innerHTML = "<p>Fix the registry links above, then import again.</p>";
+      return;
+    }
+    const data = await api("/admin/import-babylist", {
+      method: "POST", admin: true,
+      body: JSON.stringify({ paste, preview: doPreview }),
+    });
+    if (doPreview) {
+      babylistPastePreviewedFor = data.count ? paste : "";
+      resultsEl.innerHTML = data.count
+        ? `<p>Found <strong>${data.count} item${data.count === 1 ? "" : "s"}</strong> in the paste:</p>` +
+          data.items.map((it) => `<p>• ${esc(it.name)}${it.price != null ? ` — $${Number(it.price).toFixed(2)}` : ""}${it.qtyNeeded > 1 ? ` × ${it.qtyNeeded}` : ""}</p>`).join("") +
+          `<p>Press <strong>Import pasted items</strong> to confirm. This replaces your previously imported Babylist items.</p>`
+        : "<p>⚠️ No Babylist items found in that paste — nothing was changed. Copy the whole registry page (items visible) and try again.</p>";
+      return;
+    }
+    state = data.state;
+    dirty = false;
+    editorsStale = true;
+    babylistPastePreviewedFor = "";
+    render();
+    $("babylistImportResults").hidden = false;
+    $("babylistImportResults").innerHTML =
+      `<p>✅ Imported <strong>${data.count} Babylist item${data.count === 1 ? "" : "s"}</strong> ` +
+      `(${data.added} new, ${data.updated} updated${data.removed ? `, ${data.removed} removed` : ""}` +
+      `${data.keptPurchased ? `, ${data.keptPurchased} purchased kept` : ""}).</p>`;
+    toast("Babylist items imported ✓");
+  } catch (err) {
+    resultsEl.innerHTML = `<p>⚠️ Import failed: ${esc(err.message)} Existing items were left untouched.</p>`;
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1129,6 +1274,23 @@ document.addEventListener("DOMContentLoaded", async () => {
     $(id).addEventListener("input", markDirty);
   });
   $("registryEditors").addEventListener("input", markDirty);
+  $("babylistBookmarklet").addEventListener("click", (e) => {
+    e.preventDefault();
+    toast("Drag that button to your bookmarks bar, then click it on your Babylist registry page.");
+  });
+  $("copyBookmarkletBtn").addEventListener("click", async () => {
+    const code = $("babylistBookmarkletCode");
+    try {
+      await navigator.clipboard.writeText(code.value);
+      toast("Bookmarklet code copied ✓");
+    } catch (err) {
+      code.select();
+      toast("Copy the selected bookmarklet code.");
+    }
+  });
+  $("babylistPastePreviewBtn").addEventListener("click", () => babylistPasteAction(true));
+  $("babylistPasteImportBtn").addEventListener("click", () => babylistPasteAction(false));
+  $("babylistPaste").addEventListener("input", () => { babylistPastePreviewedFor = ""; });
   $("imageEditors").addEventListener("change", (e) => {
     const input = e.target.closest("[data-image-upload]");
     if (input && input.files && input.files[0]) uploadImage(input.getAttribute("data-image-upload"), input.files[0]);

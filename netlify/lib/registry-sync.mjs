@@ -878,6 +878,147 @@ export function mergeImportedItems(state, store, imported) {
   };
 }
 
+/* ---------------- Babylist browser import (bookmarklet / paste) ----------------
+ *
+ * Babylist bot-blocks server fetches (403 from datacenter IPs, homepage
+ * included — verified Dec 2026), so server sync often cannot read a
+ * perfectly public registry. The workaround imports from the admin's own
+ * browser, where Babylist loads fine: a bookmarklet extracts items from
+ * the Babylist page DOM and POSTs them to the API, or the admin pastes
+ * the copied page (HTML or plain text) into the admin panel. No proxy,
+ * no evasion, no CAPTCHA bypass — the admin's browser reads their own
+ * public registry and sends the item list to their own site.
+ */
+
+// Normalize raw bookmarklet/paste fields into imported items, deduped the
+// same way parseRegistryHtml dedupes (canonical URL, else title).
+export function normalizeBabylistImport(rawItems, baseUrl = "https://my.babylist.com/") {
+  const items = [];
+  const seen = new Map();
+  for (const raw of Array.isArray(rawItems) ? rawItems.slice(0, MAX_ITEMS_PER_STORE) : []) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = makeImportedItem("babylist", baseUrl, {
+      name: raw.name || raw.title || "",
+      url: raw.url || raw.href || raw.link || "",
+      buyUrl: raw.buyUrl || raw.url || raw.href || raw.link || "",
+      price: raw.price,
+      image: raw.image || raw.img || "",
+      qtyNeeded: raw.qtyNeeded ?? raw.qty ?? raw.needs ?? 1,
+    });
+    if (!item) continue;
+    const key = normalizeItemUrl(item.url) || normalizeTitle(item.name);
+    const kept = seen.get(key);
+    if (kept) {
+      if (kept.price === null && item.price !== null) kept.price = item.price;
+      if (!kept.image && item.image) kept.image = item.image;
+      if (!kept.url && item.url) kept.url = item.url;
+      if (!kept.buyUrl && item.buyUrl) kept.buyUrl = item.buyUrl;
+      if (item.qtyNeeded > kept.qtyNeeded) kept.qtyNeeded = item.qtyNeeded;
+      continue;
+    }
+    seen.set(key, item);
+    items.push(item);
+  }
+  return items;
+}
+
+const PASTE_JUNK_LINE = /^(i purchased this|purchased this|add to cart|add to registry|buy now|view( item| details)?|reserve( gift)?|group gift|cash fund|most wanted|still needed|quantity|qty|share|print|filter|sort( by)?|all gifts|gift list|registry|baby registry|babylist|amazon|target|walmart|etsy|buy buy baby|pottery barn( kids)?|crate (&|and) barrel|land of nod|anthropologie|west elm|buybuybaby)$/i;
+
+// Plain-text paste: what Select All / Copy on a Babylist guest page gives
+// on a phone. Cards copy roughly as title / store / $price / Needs: N /
+// "I purchased this". Best-effort state machine over lines; the Purchased
+// section is cut so bought gifts never re-import.
+export function parseBabylistPasteText(text) {
+  const rawLines = String(text || "").split(/\r?\n/);
+  const found = [];
+  let candidate = null;
+  const flush = () => {
+    if (candidate && candidate.name) found.push(candidate);
+    candidate = null;
+  };
+  for (const rawLine of rawLines) {
+    const line = decodeEntities(rawLine).replace(/\s+/g, " ").trim()
+      .replace(/^[-•*]\s*/, "");
+    if (!line) continue;
+    if (/^(all\s+)?purchased(\s+gifts)?$/i.test(line)) break;
+    if (/^i purchased this$/i.test(line)) { flush(); continue; }
+    const needs = line.match(/^(?:still\s+)?needs?\s*:?\s*(\d{1,2})\b/i) ||
+      line.match(/\bneeds?\s*:?\s*(\d{1,2})\b/i);
+    const price = line.match(/\$\s?(\d{1,4}(?:,\d{3})*(?:\.\d{2})?)/);
+    if (/^https?:\/\/\S+$/i.test(line)) {
+      if (candidate && !candidate.url) candidate.url = line;
+      continue;
+    }
+    if (needs && line.length < 60 && !price) {
+      if (candidate) candidate.qtyNeeded = Number(needs[1]);
+      continue;
+    }
+    if (price) {
+      const before = line.slice(0, price.index).replace(/[\s:·|-]+$/, "").trim();
+      if (!candidate && before && !PASTE_JUNK_LINE.test(before)) {
+        candidate = { name: before, price: null, qtyNeeded: 1, url: "", image: "" };
+      }
+      if (candidate && candidate.price === null) {
+        candidate.price = price[1].replace(/,/g, "");
+        if (needs) candidate.qtyNeeded = Number(needs[1]);
+      }
+      continue;
+    }
+    if (PASTE_JUNK_LINE.test(line) || line.length < 3 || !/[a-z]/i.test(line)) continue;
+    if (/^(needs?|purchased|quantity)\b/i.test(line)) continue;
+    // A plausible title line. If the current candidate already has a
+    // price, this starts the next card; otherwise it may be a brand line
+    // followed by the product title, so join them.
+    if (candidate && candidate.price !== null) flush();
+    if (!candidate) {
+      candidate = { name: line, price: null, qtyNeeded: 1, url: "", image: "" };
+    } else if ((candidate.name + " " + line).length <= 140) {
+      candidate.name = candidate.name + " " + line;
+    }
+    if (found.length >= MAX_ITEMS_PER_STORE) break;
+  }
+  flush();
+  return found.slice(0, MAX_ITEMS_PER_STORE);
+}
+
+// Paste import entry point: copied page HTML (view-source / desktop copy)
+// goes through the full Babylist parser; plain copied text goes through
+// the line parser. Either way the result is normalized imported items.
+export function parseBabylistPaste(text, baseUrl = "https://my.babylist.com/") {
+  const input = String(text || "").slice(0, MAX_HTML_BYTES);
+  if (!input.trim()) return [];
+  const looksHtml = /<\/?(html|body|div|section|article|a|h[1-6]|script|img)\b/i.test(input);
+  if (looksHtml) {
+    const items = parseRegistryHtml(input, "babylist", baseUrl);
+    if (items.length) return items;
+    // HTML that parsed to nothing: fall back to its visible text.
+    const asText = input
+      .replace(/<script[\s\S]*?<\/script>/gi, "\n")
+      .replace(/<style[\s\S]*?<\/style>/gi, "\n")
+      .replace(/<\/(p|div|section|article|li|h[1-6]|a|button)>/gi, "\n")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<[^>]+>/g, " ");
+    return normalizeBabylistImport(parseBabylistPasteText(decodeEntities(asText)), baseUrl);
+  }
+  return normalizeBabylistImport(parseBabylistPasteText(input), baseUrl);
+}
+
+// Merge browser-imported Babylist items into a list with exactly the sync
+// rules: imported items replace prior Babylist imports, manual items and
+// purchases are preserved, admin title/category edits stick. Callers must
+// reject a 0-item import before calling this so existing items are kept.
+export function importBabylistIntoList(list, imported, now = new Date()) {
+  const merged = mergeImportedItems(list, "babylist", imported);
+  list.items = merged.items;
+  const registry = (list.registries || []).find((r) => r.id === "babylist");
+  if (registry) {
+    registry.lastSyncedAt = now.toISOString();
+    registry.lastSyncCount = imported.length;
+    delete registry.lastSyncError;
+  }
+  return { ...merged, count: imported.length };
+}
+
 /* ---------------- fetch one registry page ---------------- */
 
 // Full browser-like header set. Target/Akamai (and Amazon/Walmart) are far
@@ -1019,7 +1160,7 @@ export function blockedError(store, detail = "") {
     return `Target blocked the sync request${suffix} — Target loads registry items through its app API and rejected that request from this server. Your list may still be public (if the link loads in an incognito/private window with no login, it is); this is not a login problem. Try Sync again later, or add Target items manually.`;
   }
   if (store === "babylist") {
-    return `Babylist refused the sync request${suffix}. Babylist returns this same refusal when a registry is password-protected, when the link is wrong/old, and when it bot-blocks server fetches — your list may still be fine for guests. Check: paste the Share link (my.babylist.com/<name>) into both Babylist boxes, make sure no registry password is set (Settings > Visibility & privacy), and test the link in an incognito/private window with no login. If it loads there, try Sync again later, or add Babylist items manually.`;
+    return `Babylist refused the sync request${suffix} — Babylist bot-blocks server fetches, so Sync usually cannot read it even when your list is public and loads fine in incognito. Use "Import from Babylist" in the admin panel instead: the bookmarklet (desktop) or paste import (phone) reads your registry in your own browser and sends the items here. Also make sure no registry password is set (Settings > Visibility & privacy).`;
   }
   return `${label} blocked the automatic fetch${suffix}. Your list may still be public — this is the store blocking server fetches. Try the Share/guest-view link in both link boxes, or add items manually.`;
 }
