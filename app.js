@@ -84,10 +84,10 @@ function seedState() {
       note: "One list for all four of our registries. Pick a gift below, buy it at that store, then mark it purchased here and leave your name so we can thank you!",
     },
     registries: [
-      { id: "babylist", name: "Babylist", url: "" },
-      { id: "amazon", name: "Amazon", url: "" },
-      { id: "target", name: "Target", url: "" },
-      { id: "walmart", name: "Walmart", url: "" },
+      { id: "babylist", name: "Babylist", url: "", guestUrl: "" },
+      { id: "amazon", name: "Amazon", url: "", guestUrl: "" },
+      { id: "target", name: "Target", url: "", guestUrl: "" },
+      { id: "walmart", name: "Walmart", url: "", guestUrl: "" },
     ],
     items: [
       item("bl-diaper-bag", "Diaper bag", "babylist", "Gear", "high", 1),
@@ -207,7 +207,7 @@ function renderRegistries() {
     const needed = state.items
       .filter((it) => it.store === r.id)
       .reduce((sum, it) => sum + remaining(it), 0);
-    const url = safeUrl(r.url);
+    const url = safeUrl(r.guestUrl) || safeUrl(r.url);
     return `<div class="registry-card">
       <h3>${esc(r.name)}</h3>
       <p>${needed} item${needed === 1 ? "" : "s"} still needed</p>
@@ -333,13 +333,22 @@ function renderAdminEditors() {
   $("metaShower").value = state.meta.showerDate || "";
   $("metaNote").value = state.meta.note || "";
   $("registryEditors").innerHTML = state.registries.map((r) => `
-    <label>${esc(r.name)} registry link
-      <input type="url" data-registry-url="${esc(r.id)}" value="${esc(r.url || "")}"
-             placeholder="https://… paste the ${esc(r.name)} registry URL">
+    <div class="registry-editor">
+      <h4>${esc(r.name)}</h4>
+      <label>${esc(r.name)} sync link (items are pulled from here)
+        <input type="url" data-registry-url="${esc(r.id)}" value="${esc(r.url || "")}"
+               placeholder="https://… public ${esc(r.name)} registry URL">
+        <span class="sync-meta">The public/shareable registry page Sync reads items from.</span>
+      </label>
+      <label>${esc(r.name)} guest list link (where buy buttons send people)
+        <input type="url" data-registry-guest-url="${esc(r.id)}" value="${esc(r.guestUrl || "")}"
+               placeholder="https://… direct guest-view list URL">
+        <span class="sync-meta">Use the Share link from ${esc(r.name)} — the direct list guests land on to add to cart, not the registry home/manage page. Leave blank to use the sync link.</span>
+      </label>
       <span class="sync-meta">${r.lastSyncedAt
         ? `Last synced ${esc(new Date(r.lastSyncedAt).toLocaleString())}${r.lastSyncCount != null ? ` · ${r.lastSyncCount} items` : ""}`
         : "Not synced yet"}${r.lastSyncError ? `<br><span class="sync-error">Last sync: ${esc(r.lastSyncError)}</span>` : ""}</span>
-    </label>`).join("");
+    </div>`).join("");
 }
 function markDirty() {
   dirty = true;
@@ -362,14 +371,28 @@ function collectAdminEdits() {
     const reg = registryFor(input.getAttribute("data-registry-url"));
     if (reg) reg.url = input.value.trim();
   });
+  document.querySelectorAll("[data-registry-guest-url]").forEach((input) => {
+    const reg = registryFor(input.getAttribute("data-registry-guest-url"));
+    if (reg) reg.guestUrl = input.value.trim();
+  });
 }
 
 async function saveAdmin(options = {}) {
   collectAdminEdits();
+  const STORE_DOMAINS = { babylist: "babylist.com", amazon: "amazon.com", target: "target.com", walmart: "walmart.com" };
   for (const r of state.registries) {
     if (r.url && !safeUrl(r.url)) {
-      toast(`The ${r.name} registry link must start with https://`);
+      toast(`The ${r.name} sync link must start with https://`);
       return false;
+    }
+    if (r.guestUrl) {
+      const domain = STORE_DOMAINS[r.id];
+      let host = "";
+      try { host = new URL(r.guestUrl).hostname.toLowerCase(); } catch (e) { /* handled below */ }
+      if (!safeUrl(r.guestUrl) || (domain && host !== domain && !host.endsWith("." + domain))) {
+        toast(`The ${r.name} guest list link must be an https://${domain || ""} link — paste the Share link from ${r.name}.`);
+        return false;
+      }
     }
   }
   const payload = { meta: state.meta, registries: state.registries, items: state.items };
@@ -459,7 +482,7 @@ function openBuy(itemId) {
   buyItemId = itemId;
   const storeName = STORE_NAMES[item.store] || "the store";
   const registry = registryFor(item.store);
-  const registryUrl = registry ? safeUrl(registry.url) : "";
+  const registryUrl = registry ? (safeUrl(registry.guestUrl) || safeUrl(registry.url)) : "";
   const productUrl = safeUrl(item.buyUrl) || safeUrl(item.url);
   // Registry credit requires adding to cart FROM the registry page, so
   // the primary buy link is the registry itself whenever we have it —

@@ -14,7 +14,7 @@
 
 import { getStore } from "@netlify/blobs";
 import { timingSafeEqual } from "node:crypto";
-import { syncRegistries } from "../lib/registry-sync.mjs";
+import { syncRegistries, validateGuestUrl } from "../lib/registry-sync.mjs";
 
 const STORE_NAME = "registry";
 const STATE_KEY = "state.json";
@@ -34,10 +34,10 @@ function seedState() {
       note: "One list for all four of our registries. Pick a gift below, buy it at that store, then mark it purchased here and leave your name so we can thank you!",
     },
     registries: [
-      { id: "babylist", name: "Babylist", url: "" },
-      { id: "amazon", name: "Amazon", url: "" },
-      { id: "target", name: "Target", url: "" },
-      { id: "walmart", name: "Walmart", url: "" },
+      { id: "babylist", name: "Babylist", url: "", guestUrl: "" },
+      { id: "amazon", name: "Amazon", url: "", guestUrl: "" },
+      { id: "target", name: "Target", url: "", guestUrl: "" },
+      { id: "walmart", name: "Walmart", url: "", guestUrl: "" },
     ],
     items: [
       item("bl-diaper-bag", "Diaper bag", "babylist", "Gear", "high", 1),
@@ -98,7 +98,7 @@ function publicState(state) {
     version: state.version,
     meta: state.meta,
     registries: state.registries.map((r) => ({
-      id: r.id, name: r.name, url: r.url,
+      id: r.id, name: r.name, url: r.url, guestUrl: r.guestUrl || "",
       ...(r.lastSyncedAt ? { lastSyncedAt: r.lastSyncedAt } : {}),
     })),
     items: state.items.map((it) => ({ ...it, purchasedQty: purchasedQty(state, it.id) })),
@@ -145,10 +145,14 @@ function sanitizeStateInput(body) {
   for (const r of registries) {
     const url = cleanUrl(r && r.url);
     if (url === null) return null;
+    const id = String(r.id || "").slice(0, 40);
+    const guestCheck = validateGuestUrl(id, r && r.guestUrl);
+    if (!guestCheck.ok) return null;
     const clean = {
-      id: String(r.id || "").slice(0, 40),
+      id,
       name: String(r.name || "").slice(0, 60),
       url,
+      guestUrl: guestCheck.url,
     };
     if (r.lastSyncedAt) clean.lastSyncedAt = String(r.lastSyncedAt).slice(0, 40);
     if (r.lastSyncError) clean.lastSyncError = String(r.lastSyncError).slice(0, 400);
@@ -259,7 +263,7 @@ export default async (req) => {
       if (!auth.ok) return json({ error: "Admin login required." }, 401);
       const body = await req.json().catch(() => null);
       const clean = sanitizeStateInput(body);
-      if (!clean) return json({ error: "Invalid list data — check item names and that links start with https://" }, 400);
+      if (!clean) return json({ error: "Invalid list data — check item names, that links start with https://, and that each guest list link is on that store's own site (e.g. amazon.com for Amazon)." }, 400);
       const state = await loadState();
       // Keep server-side purchases so a guest purchase made while the admin
       // was editing is never wiped out by an admin save.

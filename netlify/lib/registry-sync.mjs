@@ -65,6 +65,17 @@ export function validateRegistryUrl(store, value) {
   return { ok: true, url: parsed.toString() };
 }
 
+// Guest list link: same https + store-domain rule as the sync link, so a
+// pasted share link must still land on that store (clear error otherwise).
+export function validateGuestUrl(store, value) {
+  if (!String(value || "").trim()) return { ok: true, url: "" };
+  const check = validateRegistryUrl(store, value);
+  if (!check.ok) {
+    return { ok: false, error: check.error.replace("Registry link", "Guest list link") };
+  }
+  return check;
+}
+
 /* ---------------- categorization ---------------- */
 
 const CATEGORY_RULES = [
@@ -207,12 +218,19 @@ const GENERIC_TITLES = new Set([
   "skip to main content", "skip to content", "menu", "close menu",
   "back to top", "see more", "show more", "show less", "read more",
   "departments", "categories", "browse", "explore", "discover",
+  "amazon business", "amazon business card", "business card",
+  "business prime", "amazon prime card", "prime card", "credit card",
+  "store card", "rewards card",
 ]);
 
 const JUNK_TITLE_PATTERNS = [
   /^(open|close|view|visit|shop|browse|explore|see|show|find|track|manage|create|sign|log)\b.*\b(menu|help|account|orders?|cards?|categories|department|store|registry|lists?|cart)\b/i,
   /\b(customer service|help section|returns (&|and) orders|works with alexa|all categories menu)\b/i,
   /^(help|menu|account|cart|checkout|orders?|deals?|coupons?|gift cards?)$/i,
+  // Store promo / financial-product cards (e.g. "Amazon Business Card")
+  // ride along in registry page JSON with product-like links.
+  /\b(amazon business|business prime|business card|prime card|credit card|store card|rewards card)\b/i,
+  /^(amazon|target|walmart|babylist)\s+(business|prime|credit|rewards)\b/i,
 ];
 
 // True for navigation/help/account labels that are never products.
@@ -272,13 +290,20 @@ export function simplifyTitle(value) {
 export function isJunkUrl(value, baseUrl) {
   const raw = String(value || "").trim();
   if (!raw) return false;
+  if (/^(javascript|data):/i.test(raw)) return true;
   let parsed;
   try {
-    parsed = new URL(raw, baseUrl || undefined);
+    // Relative product URLs ("/gp/...") need a dummy base to parse; without
+    // it they looked like junk and real items were dropped.
+    parsed = new URL(raw, baseUrl || "https://placeholder.invalid/");
   } catch {
     return true;
   }
   const path = parsed.pathname.toLowerCase();
+  // Amazon Business / category-browse promo paths are never registry items,
+  // even when they carry a product-looking id.
+  if (/\/(business|gp\/business)(\/|$)/i.test(path)) return true;
+  if (/^\/b\//i.test(path) && !/\/(dp|gp\/product)\/[a-z0-9]{10}/i.test(path)) return true;
   if (/\/(help|gp\/help|contact|customer-service|account|your-account|orders?|returns?|cart|checkout|sign-?in|login|search|s\?|browse|category|categories|departments?|deals?|coupons?|gift-?cards?|alexa|prime|sell|registry|wishlist|lists?)(\/|$)/i.test(path)) {
     // A registry URL itself is not an item; product paths win below.
     if (!/\/(dp|gp\/product)\/[a-z0-9]{10}/i.test(path)) return true;
@@ -365,6 +390,15 @@ function makeImportedItem(store, baseUrl, fields) {
   }
   const name = simplifyTitle(rawName);
   if (!name || isJunkTitle(name)) return null;
+  if (store === "amazon") {
+    // Final gate (JSON + HTML paths): real ASIN product URL plus a price
+    // or an image. Promo/nav cards that slip a product-like link through
+    // one extractor die here.
+    const hasPrice = parsePrice(fields.price) !== null;
+    const img = Array.isArray(fields.image) ? fields.image[0] : fields.image;
+    const hasImage = Boolean(img && (typeof img === "object" ? (img.url || img.src) : img));
+    if (!isProductUrl(store, fields.url, baseUrl) || !(hasPrice || hasImage)) return null;
+  }
   const url = normalizeItemUrl(fields.url, baseUrl);
   const buyUrl = preserveBuyUrl(fields.buyUrl || fields.url, baseUrl);
   let image = "";
@@ -454,7 +488,10 @@ function productFromObject(obj, store) {
   const priceAndImage = price !== null && Boolean(image);
   let hasSignal;
   if (store === "amazon") {
-    hasSignal = productUrl || asin != null;
+    // ASIN alone is not enough: Amazon promo cards (Business/credit card)
+    // appear in page JSON with product-like ids/URLs but no price/image.
+    // A real registry item exposes a price and/or an image.
+    hasSignal = (productUrl || asin != null) && (price !== null || Boolean(image));
   } else if (store === "target") {
     hasSignal = productUrl || obj.tcin != null || (hasId && priceAndImage);
   } else if (store === "walmart") {

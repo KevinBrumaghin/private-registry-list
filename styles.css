@@ -177,3 +177,7 @@ input, select, textarea {
 .admin-grid { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
 @media (max-width: 720px) { .admin-grid .span-2 { grid-column: span 1; } }
 .filters > label, .admin-grid > label { min-width: 0; }
+
+.registry-editor { min-width: 0; }
+.registry-editor h4 { margin: 10px 0 4px; }
+.registry-editor label { display: block; margin-bottom: 8px; }

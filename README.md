@@ -47,10 +47,19 @@ site never wipes the list.
 ### Add your registry links
 1. Open the site and click **Admin** (top right), or go to `/#admin`.
 2. Log in with your `ADMIN_PASSWORD`.
-3. Paste each store's registry URL into the **Registry links** fields
-   (Babylist / Amazon / Target / Walmart).
-4. Click **Save changes**. The registry cards on the public page now link out,
-   and any item without its own direct link falls back to its store's registry.
+3. Each store has **two link boxes**:
+   - **Sync link** — the public/shareable registry page items are pulled
+     from when you press **Sync items from registries**.
+   - **Guest list link** — where buy buttons and registry cards send
+     guests. Paste the **Share link** from that store's registry: the
+     direct guest-view list guests land on to add to cart, *not* the
+     registry home/manage page you see when logged in. Leave it blank and
+     buy buttons fall back to the sync link. It must be an https link on
+     that store's own site (e.g. `amazon.com` for Amazon).
+4. Click **Save changes**. The registry cards on the public page now link
+   out to the guest list, and each item's **Buy through our … registry**
+   button sends guests to that same guest list so their purchase counts
+   toward the registry.
 
 ### Sync items automatically from the registries
 1. Paste each store's **public/shareable** registry URL in **Registry links**
