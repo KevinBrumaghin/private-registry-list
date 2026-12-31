@@ -7,12 +7,14 @@
 //   POST   /api/admin/verify     checks the admin password header
 //   PUT    /api/state            admin only — save registries / items / page text
 //   DELETE /api/purchase/:id     admin only — remove one purchase record
+//   POST   /api/admin/sync       admin only — pull items from saved registry links
 //
 // Admin auth: the ADMIN_PASSWORD environment variable, compared server-side.
 // If it is not set, admin access is disabled. No password lives in this repo.
 
 import { getStore } from "@netlify/blobs";
 import { timingSafeEqual } from "node:crypto";
+import { syncRegistries } from "../lib/registry-sync.mjs";
 
 const STORE_NAME = "registry";
 const STATE_KEY = "state.json";
@@ -20,7 +22,8 @@ const STORES = ["babylist", "amazon", "target", "walmart", "other"];
 
 function seedState() {
   const item = (id, name, store, category, priority, qtyNeeded, note = "") => ({
-    id, name, store, category, priority, qtyNeeded, price: null, url: "", note,
+    id, name, store, category, categoryManual: true, priority, qtyNeeded,
+    price: null, url: "", image: "", note, source: "manual",
   });
   return {
     version: 1,
@@ -94,7 +97,10 @@ function publicState(state) {
   return {
     version: state.version,
     meta: state.meta,
-    registries: state.registries,
+    registries: state.registries.map((r) => ({
+      id: r.id, name: r.name, url: r.url,
+      ...(r.lastSyncedAt ? { lastSyncedAt: r.lastSyncedAt } : {}),
+    })),
     items: state.items.map((it) => ({ ...it, purchasedQty: purchasedQty(state, it.id) })),
   };
 }
@@ -102,6 +108,7 @@ function publicState(state) {
 function adminState(state) {
   return {
     ...publicState(state),
+    registries: state.registries,
     purchases: state.purchases,
   };
 }
@@ -138,11 +145,15 @@ function sanitizeStateInput(body) {
   for (const r of registries) {
     const url = cleanUrl(r && r.url);
     if (url === null) return null;
-    cleanRegistries.push({
+    const clean = {
       id: String(r.id || "").slice(0, 40),
       name: String(r.name || "").slice(0, 60),
       url,
-    });
+    };
+    if (r.lastSyncedAt) clean.lastSyncedAt = String(r.lastSyncedAt).slice(0, 40);
+    if (r.lastSyncError) clean.lastSyncError = String(r.lastSyncError).slice(0, 400);
+    if (Number.isFinite(Number(r.lastSyncCount))) clean.lastSyncCount = Number(r.lastSyncCount);
+    cleanRegistries.push(clean);
   }
 
   const cleanItems = [];
@@ -153,6 +164,8 @@ function sanitizeStateInput(body) {
     const url = cleanUrl(it && it.url);
     if (!id || !name || url === null || seenIds.has(id)) return null;
     seenIds.add(id);
+    const image = cleanUrl(it && it.image);
+    if (image === null) return null;
     const price = it.price === null || it.price === "" || it.price === undefined
       ? null
       : Number(it.price);
@@ -162,11 +175,14 @@ function sanitizeStateInput(body) {
       name,
       store: STORES.includes(it.store) ? it.store : "other",
       category: String(it.category || "General").slice(0, 60),
+      categoryManual: Boolean(it.categoryManual),
       priority: ["high", "medium", "low"].includes(it.priority) ? it.priority : "medium",
       qtyNeeded: Math.min(99, Math.max(1, Math.floor(Number(it.qtyNeeded) || 1))),
       price,
       url,
+      image,
       note: String(it.note || "").slice(0, 240),
+      source: it.source === "imported" ? "imported" : "manual",
     });
   }
 
@@ -246,6 +262,18 @@ export default async (req) => {
       const next = { version: 1, ...clean, purchases: state.purchases };
       await saveState(next);
       return json({ ok: true, state: adminState(next) });
+    }
+
+    if (route === "/admin/sync" && method === "POST") {
+      const auth = isAdmin(req);
+      if (auth.unset) return json({ error: "Admin is not set up yet: set the ADMIN_PASSWORD environment variable in Netlify, then redeploy." }, 503);
+      if (!auth.ok) return json({ error: "Admin login required." }, 401);
+      const state = await loadState();
+      const { state: next, results } = await syncRegistries(state);
+      // Persist even on partial failure so last-synced/error info is kept;
+      // failed stores' items are untouched by the merge logic.
+      await saveState(next);
+      return json({ ok: true, results, state: adminState(next) });
     }
 
     if (route.startsWith("/purchase/") && method === "DELETE") {

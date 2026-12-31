@@ -49,13 +49,40 @@ site never wipes the list.
 4. Click **Save changes**. The registry cards on the public page now link out,
    and any item without its own direct link falls back to its store's registry.
 
+### Sync items automatically from the registries
+1. Paste each store's **public/shareable** registry URL in **Registry links**
+   (the link you'd send guests — not a private account page), then **Save changes**.
+2. Click **Sync items from registries**. The site fetches each registry page
+   server-side, pulls out its items (name, price, quantity, image, and item
+   link when the page exposes them), auto-categorizes them by type
+   (Diapers & Wipes, Feeding, Clothing, Nursery, Gear/Strollers & Car Seats,
+   Bath & Health, Toys & Books, Other), and merges them into the list.
+   Guests can then **Group by Site** or **Group by Type of item**.
+3. Re-sync any time you add things to a store registry. Re-syncing replaces
+   that store's synced items but always preserves manual items, purchases,
+   buyer names, and any category you set by hand. The admin panel shows each
+   store's last synced time and the per-store result.
+
+**Honest limits — sync is best-effort per store:**
+- Registries must be **public/shareable**; a private or sign-in-only registry
+  can't be read (the site never logs in as you and never solves CAPTCHAs).
+- **Babylist** public registries are the most reliable. **Amazon, Target, and
+  Walmart often block fetches from server/datacenter IPs** (like Netlify's)
+  or demand a robot check, so their sync may fail with a "blocked" message
+  even with a correct link. That's the store, not your setup.
+- A failed store never wipes its existing items and never blocks the other
+  stores. **Manual add/edit remains the fallback** for anything sync misses,
+  and prices/quantities only appear when the registry page exposes them.
+
 ### Edit the gift list
 - **+ Add item** / **Edit** / **Delete** on each card (admin only). Each item has
   a name, store, category, priority, quantity needed, optional price, an
   optional direct link to the item on that store's registry, and an optional
   note (size/color/etc.).
 - Direct item links are best: guests land on the exact product. Without one,
-  the buy popup links to the store registry instead.
+  the buy popup links to the store registry instead. Synced items are badged
+  **Synced** in admin view; editing a synced item's category makes it stick
+  across re-syncs, other synced fields refresh from the store.
 - Nothing goes public until you press **Save changes**. The header shows
   "Unsaved changes" until you do.
 - Buyer names appear on each item card in admin view only, with a **Remove**
@@ -84,6 +111,7 @@ localhost/file URLs — never on the real site.
 | `index.html` | Page structure: public list, buy popup, admin login/editor |
 | `styles.css` | Styling (no external fonts/assets) |
 | `app.js` | Front-end logic: rendering, filters, buy popup, admin UI |
-| `netlify/functions/api.mjs` | API: public state, mark purchased, admin save; Netlify Blobs storage |
+| `netlify/functions/api.mjs` | API: public state, mark purchased, admin save + registry sync; Netlify Blobs storage |
+| `netlify/lib/registry-sync.mjs` | Registry fetch/parse/merge logic (SSRF-guarded, per-store best-effort) |
 | `netlify.toml` | Publish dir, functions dir, `/api/*` routing, security headers |
 | `package.json` | `@netlify/blobs` dependency for the function |

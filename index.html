@@ -34,11 +34,13 @@
       <span id="saveState" class="save-state"></span>
       <div class="admin-actions">
         <button id="addItemBtn" class="btn btn-primary btn-small" type="button">+ Add item</button>
+        <button id="syncBtn" class="btn btn-secondary btn-small" type="button">Sync items from registries</button>
         <button id="saveBtn" class="btn btn-primary btn-small" type="button">Save changes</button>
         <button id="logoutBtn" class="btn btn-ghost btn-small" type="button">Log out</button>
       </div>
     </div>
-    <p class="admin-hint">Edit registry links, items, and page text below, then press <strong>Save changes</strong>. Guests only ever see the public list — never buyer names or editing controls.</p>
+    <p class="admin-hint">Edit registry links, items, and page text below, then press <strong>Save changes</strong>. <strong>Sync items from registries</strong> saves first, then pulls items automatically from each saved public registry link (best-effort per store — Amazon/Target/Walmart may block it; manual items and purchases are always preserved). Guests only ever see the public list — never buyer names or editing controls.</p>
+    <div id="syncResults" class="sync-results" hidden></div>
     <div class="admin-grid">
       <label>Page title
         <input id="metaTitle" type="text" maxlength="120">
@@ -79,6 +81,13 @@
       <label>Category
         <select id="categoryFilter"><option value="">All categories</option></select>
       </label>
+      <label>Group by
+        <select id="groupBy">
+          <option value="site">Site</option>
+          <option value="type">Type of item</option>
+          <option value="none">No grouping</option>
+        </select>
+      </label>
       <label>Status
         <select id="statusFilter">
           <option value="">All</option>
@@ -87,7 +96,7 @@
         </select>
       </label>
     </div>
-    <div id="itemGrid" class="item-grid"></div>
+    <div id="itemGrid"></div>
     <p id="emptyState" class="empty" hidden>No items match those filters.</p>
     <p id="loadError" class="load-error" hidden></p>
   </section>

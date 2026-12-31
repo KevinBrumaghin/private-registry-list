@@ -14,6 +14,26 @@ const STORE_NAMES = {
 };
 const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 };
 const LOCAL_KEY = "private-registry-list-local-v1";
+const GROUP_KEY = "private-registry-list-group-by";
+const TYPE_ORDER = [
+  "Diapers & Wipes", "Feeding", "Clothing", "Nursery",
+  "Gear/Strollers & Car Seats", "Bath & Health", "Toys & Books", "Other",
+];
+const CATEGORY_ALIASES = {
+  diapering: "Diapers & Wipes", "diapers and wipes": "Diapers & Wipes",
+  feeding: "Feeding", clothing: "Clothing", nursery: "Nursery",
+  gear: "Gear/Strollers & Car Seats",
+  "strollers & car seats": "Gear/Strollers & Car Seats",
+  bath: "Bath & Health", health: "Bath & Health", "bath and health": "Bath & Health",
+  play: "Toys & Books", toys: "Toys & Books", books: "Toys & Books",
+  sleep: "Nursery", essentials: "Other", general: "Other",
+};
+function canonicalCategory(category) {
+  const raw = String(category || "").trim();
+  if (!raw) return "Other";
+  if (TYPE_ORDER.includes(raw)) return raw;
+  return CATEGORY_ALIASES[raw.toLowerCase()] || raw;
+}
 const LOCAL_ADMIN_PASSWORD = "admin"; // localhost/file preview ONLY — never used on a real hostname
 
 const isLocalHost =
@@ -52,7 +72,8 @@ function toast(message) {
 /* ---------- seed (local preview fallback; mirrors the server seed) ---------- */
 function seedState() {
   const item = (id, name, store, category, priority, qtyNeeded) => ({
-    id, name, store, category, priority, qtyNeeded, price: null, url: "", note: "",
+    id, name, store, category, categoryManual: true, priority, qtyNeeded,
+    price: null, url: "", image: "", note: "", source: "manual",
   });
   return {
     version: 1,
@@ -200,7 +221,9 @@ function renderRegistries() {
 function renderCategories() {
   const select = $("categoryFilter");
   const current = select.value;
-  const categories = [...new Set(state.items.map((it) => it.category).filter(Boolean))].sort();
+  const categories = [...new Set(state.items.map((it) => canonicalCategory(it.category)))].sort(
+    (a, b) => (TYPE_ORDER.indexOf(a) === -1 ? 99 : TYPE_ORDER.indexOf(a)) -
+              (TYPE_ORDER.indexOf(b) === -1 ? 99 : TYPE_ORDER.indexOf(b)) || a.localeCompare(b));
   select.innerHTML = `<option value="">All categories</option>` +
     categories.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
   select.value = categories.includes(current) ? current : "";
@@ -214,12 +237,72 @@ function filteredItems() {
   return state.items
     .filter((it) => !q || it.name.toLowerCase().includes(q) || (it.note || "").toLowerCase().includes(q))
     .filter((it) => !store || it.store === store)
-    .filter((it) => !category || it.category === category)
+    .filter((it) => !category || canonicalCategory(it.category) === category)
     .filter((it) => !status || (status === "needed" ? remaining(it) > 0 : remaining(it) === 0))
     .sort((a, b) =>
       (remaining(a) === 0) - (remaining(b) === 0) ||
       (PRIORITY_ORDER[a.priority] ?? 1) - (PRIORITY_ORDER[b.priority] ?? 1) ||
       a.name.localeCompare(b.name));
+}
+
+function itemCard(it) {
+  const left = remaining(it);
+  const bought = it.purchasedQty || 0;
+  const price = it.price != null && it.price !== "" ? `$${Number(it.price).toFixed(2)}` : "";
+  const image = safeUrl(it.image);
+  const buyers = isAdmin && state.purchases
+    ? state.purchases.filter((p) => p.itemId === it.id)
+    : [];
+  return `<article class="item-card${left === 0 ? " done" : ""}">
+    ${image ? `<img class="item-image" src="${esc(image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
+    <div class="item-top">
+      <h3>${esc(it.name)}</h3>
+      ${left === 0 ? `<span class="purchased-badge">Purchased ✓</span>` : ""}
+    </div>
+    <div class="badges">
+      <span class="badge badge-store-${esc(it.store)}">${esc(STORE_NAMES[it.store] || it.store)}</span>
+      <span class="badge">${esc(canonicalCategory(it.category))}</span>
+      ${it.priority === "high" && left > 0 ? `<span class="badge badge-priority-high">Most wanted</span>` : ""}
+      ${isAdmin && it.source === "imported" ? `<span class="badge badge-imported">Synced</span>` : ""}
+    </div>
+    ${it.note ? `<p class="item-note">${esc(it.note)}</p>` : ""}
+    <p class="qty-line">Need ${it.qtyNeeded} · Bought ${bought} · <strong>${left} left</strong>${price ? ` · ${price}` : ""}</p>
+    ${buyers.length ? `<div class="buyer-list">${buyers.map((p) =>
+      `<p><span>Bought by <strong>${esc(p.name)}</strong> × ${p.qty}</span>
+       <button class="buyer-remove" type="button" data-remove-purchase="${esc(p.id)}">Remove</button></p>`).join("")}
+    </div>` : ""}
+    <div class="item-actions">
+      ${left > 0 ? `<button class="btn btn-primary btn-small" type="button" data-buy="${esc(it.id)}">Buy at ${esc(STORE_NAMES[it.store] || "store")}</button>` : ""}
+      ${isAdmin ? `
+        <button class="btn btn-ghost btn-small" type="button" data-edit="${esc(it.id)}">Edit</button>
+        <button class="btn btn-danger btn-small" type="button" data-delete="${esc(it.id)}">Delete</button>` : ""}
+    </div>
+  </article>`;
+}
+
+function groupItems(items) {
+  const mode = $("groupBy").value;
+  if (mode === "none") return [{ key: "", label: "", items }];
+  const groups = new Map();
+  for (const it of items) {
+    const key = mode === "site" ? it.store : canonicalCategory(it.category);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(it);
+  }
+  const order = mode === "site"
+    ? ["babylist", "amazon", "target", "walmart", "other"]
+    : TYPE_ORDER;
+  return [...groups.entries()]
+    .sort((a, b) => {
+      const ai = order.indexOf(a[0]) === -1 ? 99 : order.indexOf(a[0]);
+      const bi = order.indexOf(b[0]) === -1 ? 99 : order.indexOf(b[0]);
+      return ai - bi || String(a[0]).localeCompare(String(b[0]));
+    })
+    .map(([key, groupItemsList]) => ({
+      key,
+      label: mode === "site" ? (STORE_NAMES[key] || key) : key,
+      items: groupItemsList,
+    }));
 }
 
 function renderItems() {
@@ -230,36 +313,16 @@ function renderItems() {
     `${stillNeeded} of ${totalQty} gifts still needed · ${state.items.length} items on the list`;
   $("emptyState").hidden = items.length > 0;
 
-  $("itemGrid").innerHTML = items.map((it) => {
-    const left = remaining(it);
-    const bought = it.purchasedQty || 0;
-    const price = it.price != null && it.price !== "" ? `$${Number(it.price).toFixed(2)}` : "";
-    const buyers = isAdmin && state.purchases
-      ? state.purchases.filter((p) => p.itemId === it.id)
-      : [];
-    return `<article class="item-card${left === 0 ? " done" : ""}">
-      <div class="item-top">
-        <h3>${esc(it.name)}</h3>
-        ${left === 0 ? `<span class="purchased-badge">Purchased ✓</span>` : ""}
-      </div>
-      <div class="badges">
-        <span class="badge badge-store-${esc(it.store)}">${esc(STORE_NAMES[it.store] || it.store)}</span>
-        ${it.category ? `<span class="badge">${esc(it.category)}</span>` : ""}
-        ${it.priority === "high" && left > 0 ? `<span class="badge badge-priority-high">Most wanted</span>` : ""}
-      </div>
-      ${it.note ? `<p class="item-note">${esc(it.note)}</p>` : ""}
-      <p class="qty-line">Need ${it.qtyNeeded} · Bought ${bought} · <strong>${left} left</strong>${price ? ` · ${price}` : ""}</p>
-      ${buyers.length ? `<div class="buyer-list">${buyers.map((p) =>
-        `<p><span>Bought by <strong>${esc(p.name)}</strong> × ${p.qty}</span>
-         <button class="buyer-remove" type="button" data-remove-purchase="${esc(p.id)}">Remove</button></p>`).join("")}
-      </div>` : ""}
-      <div class="item-actions">
-        ${left > 0 ? `<button class="btn btn-primary btn-small" type="button" data-buy="${esc(it.id)}">Buy at ${esc(STORE_NAMES[it.store] || "store")}</button>` : ""}
-        ${isAdmin ? `
-          <button class="btn btn-ghost btn-small" type="button" data-edit="${esc(it.id)}">Edit</button>
-          <button class="btn btn-danger btn-small" type="button" data-delete="${esc(it.id)}">Delete</button>` : ""}
-      </div>
-    </article>`;
+  $("itemGrid").innerHTML = groupItems(items).map((group) => {
+    const groupNeeded = group.items.reduce((sum, it) => sum + remaining(it), 0);
+    const heading = group.label
+      ? `<h3 class="group-title">${esc(group.label)}
+           <span class="group-count">${group.items.length} item${group.items.length === 1 ? "" : "s"} · ${groupNeeded} still needed</span>
+         </h3>`
+      : "";
+    return `<section class="item-group">${heading}
+      <div class="item-grid">${group.items.map(itemCard).join("")}</div>
+    </section>`;
   }).join("");
 }
 
@@ -273,6 +336,9 @@ function renderAdminEditors() {
     <label>${esc(r.name)} registry link
       <input type="url" data-registry-url="${esc(r.id)}" value="${esc(r.url || "")}"
              placeholder="https://… paste the ${esc(r.name)} registry URL">
+      <span class="sync-meta">${r.lastSyncedAt
+        ? `Last synced ${esc(new Date(r.lastSyncedAt).toLocaleString())}${r.lastSyncCount != null ? ` · ${r.lastSyncCount} items` : ""}`
+        : "Not synced yet"}${r.lastSyncError ? `<br><span class="sync-error">Last sync: ${esc(r.lastSyncError)}</span>` : ""}</span>
     </label>`).join("");
 }
 function markDirty() {
@@ -298,12 +364,12 @@ function collectAdminEdits() {
   });
 }
 
-async function saveAdmin() {
+async function saveAdmin(options = {}) {
   collectAdminEdits();
   for (const r of state.registries) {
     if (r.url && !safeUrl(r.url)) {
       toast(`The ${r.name} registry link must start with https://`);
-      return;
+      return false;
     }
   }
   const payload = { meta: state.meta, registries: state.registries, items: state.items };
@@ -319,9 +385,70 @@ async function saveAdmin() {
     dirty = false;
     editorsStale = true;
     render();
-    toast("Saved — the public list is updated.");
+    if (!options.quiet) toast("Saved — the public list is updated.");
+    return true;
   } catch (err) {
     toast(err.message);
+    return false;
+  }
+}
+
+/* ---------- registry auto-sync ---------- */
+async function syncFromRegistries() {
+  const resultsEl = $("syncResults");
+  if (localMode || isLocalHost) {
+    // Confirm the API really is absent before refusing (netlify dev has one).
+    let apiPresent = false;
+    try {
+      await api("/admin/verify", { method: "POST", admin: true });
+      apiPresent = true;
+    } catch (err) {
+      if (/wrong admin password|admin login|not set up/i.test(err.message)) apiPresent = true;
+    }
+    if (!apiPresent) {
+      resultsEl.hidden = false;
+      resultsEl.innerHTML = `<p><strong>Sync needs the deployed Netlify site.</strong>
+        In local preview there's no server to fetch the registry pages, so nothing was synced.
+        Grouping and everything else still work here. On Netlify: paste the registry links,
+        press Save changes, then Sync.</p>`;
+      return;
+    }
+    localMode = false;
+  }
+  const btn = $("syncBtn");
+  btn.disabled = true;
+  btn.textContent = "Syncing…";
+  resultsEl.hidden = false;
+  resultsEl.innerHTML = "<p>Syncing from each registry… this can take a few seconds per store.</p>";
+  try {
+    // Sync reads the saved registry links, so publish current edits first.
+    if (!(await saveAdmin({ quiet: true }))) {
+      resultsEl.innerHTML = "<p>Fix the registry links above, then sync again.</p>";
+      return;
+    }
+    const data = await api("/admin/sync", { method: "POST", admin: true, body: "{}" });
+    state = data.state;
+    dirty = false;
+    editorsStale = true;
+    render();
+    resultsEl.innerHTML = "<h3>Sync results</h3>" + data.results.map((r) => {
+      if (r.status === "ok") {
+        return `<p>✅ <strong>${esc(r.name)}</strong>: ${r.count} items on the list
+          (${r.added} new, ${r.updated} updated${r.removed ? `, ${r.removed} removed` : ""}${r.keptPurchased ? `, ${r.keptPurchased} purchased kept` : ""}).</p>`;
+      }
+      if (r.status === "no-url") {
+        return `<p>➖ <strong>${esc(r.name)}</strong>: no registry link saved yet — skipped.</p>`;
+      }
+      return `<p>⚠️ <strong>${esc(r.name)}</strong>: ${esc(r.error || "Sync failed.")}
+        Existing ${esc(r.name)} items were left untouched.</p>`;
+    }).join("");
+    const okCount = data.results.filter((r) => r.status === "ok").length;
+    toast(okCount ? `Synced ${okCount} registr${okCount === 1 ? "y" : "ies"}.` : "Sync finished — see results above.");
+  } catch (err) {
+    resultsEl.innerHTML = `<p>⚠️ Sync failed: ${esc(err.message)}</p>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Sync items from registries";
   }
 }
 
@@ -488,7 +615,8 @@ function saveItemFromEditor() {
   const fields = {
     name,
     store: $("itemStore").value,
-    category: $("itemCategory").value.trim() || "General",
+    category: $("itemCategory").value.trim() || "Other",
+    categoryManual: true, // an admin-set category wins over auto-sync
     priority: $("itemPriority").value,
     qtyNeeded: Math.min(99, Math.max(1, Math.floor(Number($("itemQty").value) || 1))),
     price: priceRaw === "" ? null : Number(priceRaw),
@@ -502,6 +630,8 @@ function saveItemFromEditor() {
     state.items.push({
       id: "item-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7),
       purchasedQty: 0,
+      image: "",
+      source: "manual",
       ...fields,
     });
   }
@@ -519,6 +649,12 @@ function showLoadError(err) {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
+  const savedGroup = localStorage.getItem(GROUP_KEY);
+  if (["site", "type", "none"].includes(savedGroup)) $("groupBy").value = savedGroup;
+  $("groupBy").addEventListener("change", () => {
+    localStorage.setItem(GROUP_KEY, $("groupBy").value);
+    renderItems();
+  });
   ["searchInput", "storeFilter", "categoryFilter", "statusFilter"].forEach((id) => {
     $(id).addEventListener("input", renderItems);
     $(id).addEventListener("change", renderItems);
@@ -590,7 +726,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("loginBtn").addEventListener("click", doLogin);
   $("loginPassword").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); });
   $("logoutBtn").addEventListener("click", exitAdmin);
-  $("saveBtn").addEventListener("click", saveAdmin);
+  $("saveBtn").addEventListener("click", () => saveAdmin());
+  $("syncBtn").addEventListener("click", syncFromRegistries);
   $("addItemBtn").addEventListener("click", () => openItemEditor(null));
   $("itemClose").addEventListener("click", () => { $("itemModal").hidden = true; });
   $("itemModal").addEventListener("click", (e) => { if (e.target === $("itemModal")) $("itemModal").hidden = true; });
