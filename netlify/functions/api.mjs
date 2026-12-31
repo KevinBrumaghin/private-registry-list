@@ -8,6 +8,9 @@
 //   PUT    /api/state            admin only — save registries / items / page text
 //   DELETE /api/purchase/:id     admin only — remove one purchase record
 //   POST   /api/admin/sync       admin only — pull items from saved registry links
+//   GET    /api/image/:list/:slot  public custom decoration image
+//   POST   /api/admin/image/:list/:slot   admin (own list) upload PNG/JPG/WebP <=2MB
+//   DELETE /api/admin/image/:list/:slot   admin (own list) remove image
 //
 // Admin auth: the ADMIN_PASSWORD environment variable, compared server-side.
 // If it is not set, admin access is disabled. No password lives in this repo.
@@ -29,6 +32,49 @@ function emptyRegistries() {
   ];
 }
 
+export const IMAGE_SLOTS = ["hero", "tab", "divider", "footer"];
+export const TEXT_LIMITS = {
+  subtitle: 160, welcome: 800, showerDetails: 300,
+  buyInstructions: 400, thankYou: 240, emptyMessage: 240, footer: 500,
+};
+export function defaultText(listId) {
+  return {
+    subtitle: "",
+    welcome: listId === "list1"
+      ? "A joint baby shower — pick a list below, choose a gift, buy it at that store, then mark it purchased here and leave your name so we can thank you!"
+      : "Welcome! Choose a gift, buy it at that store, then mark it purchased here and leave your name so we can thank you!",
+    showerDetails: "",
+    buyInstructions: "Open the link, find {item} and buy it on that site. Then come back here, mark it as purchased, and leave your name.",
+    thankYou: "Thank you, {name}! Marked as purchased.",
+    emptyMessage: "No items match those filters.",
+    footer: "Thank you for celebrating with us! Open a link, find the item and buy it on that site — then mark it as purchased here and leave your name.",
+  };
+}
+export function sanitizeText(input, listId) {
+  const defaults = defaultText(listId);
+  const src = input && typeof input === "object" ? input : {};
+  const out = {};
+  for (const [key, limit] of Object.entries(TEXT_LIMITS)) {
+    out[key] = typeof src[key] === "string" ? src[key].slice(0, limit) : defaults[key];
+  }
+  return out;
+}
+function sanitizeImagesMeta(input) {
+  const out = {};
+  if (!input || typeof input !== "object") return out;
+  for (const slot of IMAGE_SLOTS) {
+    const meta = input[slot];
+    if (meta && typeof meta === "object" && meta.updatedAt) {
+      out[slot] = {
+        contentType: String(meta.contentType || "image/png").slice(0, 40),
+        updatedAt: String(meta.updatedAt).slice(0, 40),
+        version: Number(meta.version) || 0,
+      };
+    }
+  }
+  return out;
+}
+
 function seedState() {
   const item = (id, name, store, category, priority, qtyNeeded, note = "") => ({
     id, name, store, category, categoryManual: true, priority, qtyNeeded,
@@ -46,6 +92,8 @@ function seedState() {
       {
         id: "list1",
         name: "Kevin & Alexis",
+        text: defaultText("list1"),
+        images: {},
         registries: emptyRegistries(),
         items: [
       item("bl-diaper-bag", "Diaper bag", "babylist", "Gear", "high", 1),
@@ -74,6 +122,8 @@ function seedState() {
       {
         id: "list2",
         name: "List 2",
+        text: defaultText("list2"),
+        images: {},
         registries: emptyRegistries(),
         items: [],
         purchases: [],
@@ -93,9 +143,11 @@ export function migrateState(state) {
       registries: Array.isArray(list.registries) && list.registries.length ? list.registries : emptyRegistries(),
       items: Array.isArray(list.items) ? list.items : [],
       purchases: Array.isArray(list.purchases) ? list.purchases : [],
+      text: sanitizeText(list.text, i === 0 ? "list1" : "list2"),
+      images: sanitizeImagesMeta(list.images),
     }));
     while (lists.length < 2) {
-      lists.push({ id: "list2", name: "List 2", registries: emptyRegistries(), items: [], purchases: [] });
+      lists.push({ id: "list2", name: "List 2", registries: emptyRegistries(), items: [], purchases: [], text: defaultText("list2"), images: {} });
     }
     return { version: 2, meta: state.meta || seedState().meta, lists };
   }
@@ -107,11 +159,15 @@ export function migrateState(state) {
       {
         id: "list1",
         name: "Kevin & Alexis",
+        text: defaultText("list1"),
+        images: {},
         registries: Array.isArray(state.registries) && state.registries.length ? state.registries : emptyRegistries(),
         items: Array.isArray(state.items) ? state.items : [],
         purchases: Array.isArray(state.purchases) ? state.purchases : [],
+        text: sanitizeText(state.text, "list1"),
+        images: sanitizeImagesMeta(state.images),
       },
-      { id: "list2", name: "List 2", registries: emptyRegistries(), items: [], purchases: [] },
+      { id: "list2", name: "List 2", registries: emptyRegistries(), items: [], purchases: [], text: defaultText("list2"), images: {} },
     ],
   };
 }
@@ -123,8 +179,12 @@ function json(body, status = 200) {
   });
 }
 
+let storeOverride = null;
+export function _setStoreForTests(store) { storeOverride = store; }
+function blobStore() { return storeOverride || getStore(STORE_NAME); }
+
 async function loadState() {
-  const store = getStore(STORE_NAME);
+  const store = blobStore();
   const existing = await store.get(STATE_KEY, { type: "json" });
   if (existing && (Array.isArray(existing.items) || Array.isArray(existing.lists))) {
     const migrated = migrateState(existing);
@@ -139,7 +199,7 @@ async function loadState() {
 }
 
 async function saveState(state) {
-  const store = getStore(STORE_NAME);
+  const store = blobStore();
   await store.setJSON(STATE_KEY, state);
 }
 
@@ -155,6 +215,8 @@ function publicList(list) {
   return {
     id: list.id,
     name: list.name,
+    text: sanitizeText(list.text, list.id),
+    images: sanitizeImagesMeta(list.images),
     registries: list.registries.map((r) => ({
       id: r.id, name: r.name, url: r.url, guestUrl: r.guestUrl || "",
       ...(r.lastSyncedAt ? { lastSyncedAt: r.lastSyncedAt } : {}),
@@ -283,6 +345,7 @@ function sanitizeStateInput(body) {
 
   return {
     name: String(body.name || "").trim().slice(0, 80),
+    text: sanitizeText(body.text, body.listId === "list2" ? "list2" : "list1"),
     meta: {
       title: String(meta.title || "Baby Registry").slice(0, 120),
       dueDate: String(meta.dueDate || "").slice(0, 10),
@@ -292,6 +355,16 @@ function sanitizeStateInput(body) {
     registries: cleanRegistries,
     items: cleanItems,
   };
+}
+
+export function sniffImageType(bytes) {
+  const b = bytes;
+  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "image/png";
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b.length >= 12 &&
+      String.fromCharCode(...b.slice(0, 4)) === "RIFF" &&
+      String.fromCharCode(...b.slice(8, 12)) === "WEBP") return "image/webp";
+  return "";
 }
 
 export default async (req) => {
@@ -362,6 +435,9 @@ export default async (req) => {
       // was editing is never wiped out by an admin save.
       state.meta = clean.meta;
       if (clean.name) list.name = clean.name;
+      list.text = clean.text;
+      // list.images is server-managed via the image routes; a state save
+      // must never wipe or spoof uploaded-image metadata.
       list.registries = clean.registries;
       list.items = clean.items;
       await saveState(state);
@@ -391,6 +467,61 @@ export default async (req) => {
       const before = list.purchases.length;
       list.purchases = list.purchases.filter((p) => p.id !== purchaseId);
       if (list.purchases.length === before) return json({ error: "Purchase not found on your list." }, 404);
+      await saveState(state);
+      return json({ ok: true, adminListId: auth.listId, state: adminState(state, auth.listId) });
+    }
+
+    const imageMatch = route.match(/^\/image\/(list1|list2)\/(hero|tab|divider|footer)$/);
+    if (imageMatch && method === "GET") {
+      const [, listId, slot] = imageMatch;
+      const state = await loadState();
+      const list = state.lists.find((l) => l.id === listId);
+      const meta = list && list.images && list.images[slot];
+      if (!meta) return json({ error: "No image uploaded for that spot." }, 404);
+      const bytes = await blobStore().get(`images/${listId}/${slot}`, { type: "arrayBuffer" });
+      if (!bytes) return json({ error: "Image not found." }, 404);
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          "content-type": meta.contentType || "image/png",
+          "cache-control": "public, max-age=31536000, immutable",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    }
+
+    const adminImageMatch = route.match(/^\/admin\/image\/(list1|list2)\/(hero|tab|divider|footer)$/);
+    if (adminImageMatch && (method === "POST" || method === "DELETE")) {
+      const auth = isAdmin(req);
+      if (!auth.ok) { const e = adminAuthError(auth); return json({ error: e.error }, e.status); }
+      const [, listId, slot] = adminImageMatch;
+      if (listId !== auth.listId) {
+        return json({ error: "You can only change images on your own list." }, 403);
+      }
+      const state = await loadState();
+      const list = state.lists.find((l) => l.id === listId);
+      list.images = sanitizeImagesMeta(list.images);
+      if (method === "DELETE") {
+        await blobStore().delete(`images/${listId}/${slot}`);
+        delete list.images[slot];
+        await saveState(state);
+        return json({ ok: true, adminListId: auth.listId, state: adminState(state, auth.listId) });
+      }
+      const bytes = new Uint8Array(await req.arrayBuffer());
+      if (bytes.length === 0) return json({ error: "No image file received." }, 400);
+      if (bytes.length > 2 * 1024 * 1024) {
+        return json({ error: "Image is too large — please use a PNG, JPG, or WebP under 2 MB." }, 400);
+      }
+      const contentType = sniffImageType(bytes);
+      if (!contentType) {
+        return json({ error: "That file isn't a PNG, JPG, or WebP image. Transparent PNG works best." }, 400);
+      }
+      await blobStore().set(`images/${listId}/${slot}`, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      list.images[slot] = {
+        contentType,
+        updatedAt: new Date().toISOString(),
+        version: Date.now(),
+      };
       await saveState(state);
       return json({ ok: true, adminListId: auth.listId, state: adminState(state, auth.listId) });
     }

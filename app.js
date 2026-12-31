@@ -34,6 +34,34 @@ function canonicalCategory(category) {
   if (TYPE_ORDER.includes(raw)) return raw;
   return CATEGORY_ALIASES[raw.toLowerCase()] || raw;
 }
+const IMAGE_SLOTS = [
+  { id: "hero", label: "Header hero (beside the title)", tip: "Square-ish, ~600×600px or bigger" },
+  { id: "tab", label: "Tab accent (in your big tab)", tip: "Small square, ~200×200px" },
+  { id: "divider", label: "Section divider (above the gift list)", tip: "Wide, ~1200×300px" },
+  { id: "footer", label: "Footer (bottom of the page)", tip: "Square-ish, ~400×400px" },
+];
+function defaultText(listId) {
+  return {
+    subtitle: "",
+    welcome: listId === "list1"
+      ? "A joint baby shower — pick a list below, choose a gift, buy it at that store, then mark it purchased here and leave your name so we can thank you!"
+      : "Welcome! Choose a gift, buy it at that store, then mark it purchased here and leave your name so we can thank you!",
+    showerDetails: "",
+    buyInstructions: "Open the link, find {item} and buy it on that site. Then come back here, mark it as purchased, and leave your name.",
+    thankYou: "Thank you, {name}! Marked as purchased.",
+    emptyMessage: "No items match those filters.",
+    footer: "Thank you for celebrating with us! Open a link, find the item and buy it on that site — then mark it as purchased here and leave your name.",
+  };
+}
+function listText(list) {
+  return { ...defaultText(list.id), ...(list.text || {}) };
+}
+function imageSrc(list, slot) {
+  const meta = list.images && list.images[slot];
+  if (!meta) return "";
+  if (meta.dataUrl) return meta.dataUrl; // localhost preview uploads
+  return `/api/image/${list.id}/${slot}?v=${meta.version || meta.updatedAt || ""}`;
+}
 const LOCAL_ADMIN_PASSWORDS = { admin: "list1", admin2: "list2" }; // localhost/file preview ONLY
 
 const isLocalHost =
@@ -101,7 +129,7 @@ function seedState() {
       note: "A joint baby shower — pick a list below, choose a gift, buy it at that store, then mark it purchased here and leave your name so we can thank you!",
     },
     lists: [
-      { id: "list1", name: "Kevin & Alexis", registries: emptyRegistries(), items: [
+      { id: "list1", name: "Kevin & Alexis", text: defaultText("list1"), images: {}, registries: emptyRegistries(), items: [
       item("bl-diaper-bag", "Diaper bag", "babylist", "Gear", "high", 1),
       item("bl-carrier", "Baby carrier", "babylist", "Gear", "high", 1),
       item("bl-swaddles", "Swaddle blankets (set)", "babylist", "Sleep", "medium", 2),
@@ -123,14 +151,21 @@ function seedState() {
       item("wm-pacifiers", "Pacifiers (pack)", "walmart", "Essentials", "low", 2),
       item("wm-diaper-cream", "Diaper cream", "walmart", "Health", "medium", 2),
       ], purchases: [] },
-      { id: "list2", name: "List 2", registries: emptyRegistries(), items: [], purchases: [] },
+      { id: "list2", name: "List 2", text: defaultText("list2"), images: {}, registries: emptyRegistries(), items: [], purchases: [] },
     ],
   };
 }
 
 // Migrate older local-preview state to two lists, preserving List 1.
 function migrateLocal(full) {
-  if (full && Array.isArray(full.lists)) return full;
+  if (full && Array.isArray(full.lists)) {
+    full.lists = full.lists.map((list) => ({
+      ...list,
+      text: { ...defaultText(list.id), ...(list.text || {}) },
+      images: list.images || {},
+    }));
+    return full;
+  }
   const seed = seedState();
   if (!full || !Array.isArray(full.items)) return seed;
   return {
@@ -223,11 +258,25 @@ function render() {
   if (!state) return;
   document.title = state.meta.title || "Baby Registry";
   $("siteTitle").textContent = state.meta.title || "Baby Registry";
+  const text = listText(curList());
+  const subtitleEl = $("siteSubtitle");
+  subtitleEl.textContent = text.subtitle || "";
+  subtitleEl.hidden = !text.subtitle;
   const dates = [];
   if (state.meta.showerDate) dates.push("Baby shower: " + fmtDate(state.meta.showerDate));
   if (state.meta.dueDate) dates.push("Due: " + fmtDate(state.meta.dueDate));
-  $("siteDates").textContent = dates.join("  ·  ");
-  $("siteNote").textContent = state.meta.note || "";
+  $("siteDates").textContent = text.showerDetails || dates.join("  ·  ");
+  $("siteDates").hidden = !$("siteDates").textContent;
+  $("siteNote").textContent = text.welcome || "";
+  $("siteNote").hidden = !text.welcome;
+  const footerEl = $("footerText");
+  footerEl.textContent = text.footer || "";
+  footerEl.hidden = !text.footer;
+  for (const [slot, id] of [["hero", "heroImage"], ["divider", "dividerImage"], ["footer", "footerImage"]]) {
+    const img = $(id);
+    const src = imageSrc(curList(), slot);
+    if (src) { img.src = src; img.hidden = false; } else { img.removeAttribute("src"); img.hidden = true; }
+  }
   $("adminBtn").textContent = isAdmin ? "Admin ✓" : "Admin";
   $("adminPanel").hidden = !canEdit();
   const adminHeading = $("adminHeading");
@@ -246,6 +295,7 @@ function renderTabs() {
   el.innerHTML = state.lists.map((list) => `
     <button type="button" class="list-tab${list.id === currentListId ? " active" : ""}"
       data-list-tab="${esc(list.id)}" aria-pressed="${list.id === currentListId}">
+      ${imageSrc(list, "tab") ? `<img class="list-tab-image" src="${esc(imageSrc(list, "tab"))}" alt="">` : ""}
       <span class="list-tab-name">${esc(list.name)}</span>
       <span class="list-tab-sub">${list.id === "list1" ? "List 1" : "List 2"} · tap to view</span>
     </button>`).join("");
@@ -376,6 +426,7 @@ function renderItems() {
   $("listSummary").textContent =
     `${stillNeeded} of ${totalQty} gifts still needed · ${curList().items.length} items on the list`;
   $("emptyState").hidden = items.length > 0;
+  $("emptyState").textContent = listText(curList()).emptyMessage || "No items match those filters.";
 
   $("itemGrid").innerHTML = groupItems(items).map((group) => {
     const groupNeeded = group.items.reduce((sum, it) => sum + remaining(it), 0);
@@ -397,6 +448,15 @@ function renderAdminEditors() {
   $("metaDue").value = state.meta.dueDate || "";
   $("metaShower").value = state.meta.showerDate || "";
   $("metaNote").value = state.meta.note || "";
+  const text = listText(curList());
+  $("textSubtitle").value = text.subtitle;
+  $("textWelcome").value = text.welcome;
+  $("textShowerDetails").value = text.showerDetails;
+  $("textBuyInstructions").value = text.buyInstructions;
+  $("textThankYou").value = text.thankYou;
+  $("textEmptyMessage").value = text.emptyMessage;
+  $("textFooter").value = text.footer;
+  renderImageEditors();
   $("registryEditors").innerHTML = curList().registries.map((r) => `
     <div class="registry-editor">
       <h4>${esc(r.name)}</h4>
@@ -414,6 +474,85 @@ function renderAdminEditors() {
         ? `Last synced ${esc(new Date(r.lastSyncedAt).toLocaleString())}${r.lastSyncCount != null ? ` · ${r.lastSyncCount} items` : ""}`
         : "Not synced yet"}${r.lastSyncError ? `<br><span class="sync-error">Last sync: ${esc(r.lastSyncError)}</span>` : ""}</span>
     </div>`).join("");
+}
+function renderImageEditors() {
+  const el = $("imageEditors");
+  if (!el) return;
+  el.innerHTML = IMAGE_SLOTS.map((slot) => {
+    const src = imageSrc(curList(), slot.id);
+    return `<div class="image-editor">
+      <div class="image-editor-preview">${src
+        ? `<img src="${esc(src)}" alt="">`
+        : `<span>No image yet</span>`}</div>
+      <div class="image-editor-body">
+        <strong>${esc(slot.label)}</strong>
+        <span class="sync-meta">${esc(slot.tip)}. Transparent PNG works best, max 2 MB.</span>
+        <div class="image-editor-actions">
+          <label class="btn btn-secondary btn-small image-upload-btn">Upload image
+            <input type="file" accept="image/png,image/jpeg,image/webp" data-image-upload="${esc(slot.id)}" hidden>
+          </label>
+          ${src ? `<button class="btn btn-ghost btn-small" type="button" data-image-remove="${esc(slot.id)}">Remove</button>` : ""}
+        </div>
+      </div>
+    </div>`;
+  }).join("");
+}
+async function uploadImage(slot, file) {
+  if (!file) return;
+  if (file.size > 2 * 1024 * 1024) { toast("Image is too large — please use a PNG, JPG, or WebP under 2 MB."); return; }
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {
+    toast("That file isn't a PNG, JPG, or WebP image. Transparent PNG works best.");
+    return;
+  }
+  try {
+    if (localMode) {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      const full = localLoad();
+      const list = full.lists.find((l) => l.id === adminListId);
+      list.images = list.images || {};
+      list.images[slot] = { dataUrl, contentType: file.type, updatedAt: new Date().toISOString(), version: Date.now() };
+      localSave(full);
+      state = publicView(full);
+    } else {
+      const res = await fetch(`/api/admin/image/${adminListId}/${slot}`, {
+        method: "POST",
+        headers: { "x-admin-password": adminPassword, "content-type": file.type },
+        body: file,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ("Upload failed (" + res.status + ")"));
+      state = data.state;
+    }
+    editorsStale = true;
+    render();
+    toast("Image uploaded — it's live on your list.");
+  } catch (err) {
+    toast(err.message);
+  }
+}
+async function removeImage(slot) {
+  try {
+    if (localMode) {
+      const full = localLoad();
+      const list = full.lists.find((l) => l.id === adminListId);
+      if (list.images) delete list.images[slot];
+      localSave(full);
+      state = publicView(full);
+    } else {
+      const data = await api(`/admin/image/${adminListId}/${slot}`, { method: "DELETE", admin: true });
+      state = data.state;
+    }
+    editorsStale = true;
+    render();
+    toast("Image removed.");
+  } catch (err) {
+    toast(err.message);
+  }
 }
 function markDirty() {
   dirty = true;
@@ -433,6 +572,15 @@ function collectAdminEdits() {
     dueDate: $("metaDue").value,
     showerDate: $("metaShower").value,
     note: $("metaNote").value.trim(),
+  };
+  curList().text = {
+    subtitle: $("textSubtitle").value.trim().slice(0, 160),
+    welcome: $("textWelcome").value.trim().slice(0, 800),
+    showerDetails: $("textShowerDetails").value.trim().slice(0, 300),
+    buyInstructions: $("textBuyInstructions").value.trim().slice(0, 400),
+    thankYou: $("textThankYou").value.trim().slice(0, 240),
+    emptyMessage: $("textEmptyMessage").value.trim().slice(0, 240),
+    footer: $("textFooter").value.trim().slice(0, 500),
   };
   document.querySelectorAll("[data-registry-url]").forEach((input) => {
     const reg = registryFor(input.getAttribute("data-registry-url"));
@@ -463,7 +611,7 @@ async function saveAdmin(options = {}) {
     }
   }
   const payload = {
-    listId: adminListId, name: curList().name,
+    listId: adminListId, name: curList().name, text: curList().text,
     meta: state.meta, registries: curList().registries, items: curList().items,
   };
   try {
@@ -472,6 +620,7 @@ async function saveAdmin(options = {}) {
       full.meta = payload.meta;
       const target = full.lists.find((l) => l.id === adminListId);
       target.name = payload.name;
+      target.text = payload.text;
       target.registries = payload.registries;
       target.items = payload.items.map(({ purchasedQty, ...rest }) => rest);
       localSave(full);
@@ -567,9 +716,8 @@ function openBuy(itemId) {
   const link = registryUrl || productUrl;
   $("buyStore").textContent = storeName + (item.category ? " · " + item.category : "");
   $("buyTitle").textContent = item.name;
-  $("buyReminder").innerHTML =
-    `Open the link, find <strong>${esc(item.name)}</strong> and buy it on that site. ` +
-    `Then come back here, <strong>mark it as purchased</strong>, and <strong>leave your name</strong>.`;
+  $("buyReminder").textContent = (listText(curList()).buyInstructions || defaultText(curList().id).buyInstructions)
+    .replaceAll("{item}", item.name);
   $("buyName").value = "";
   $("buyError").hidden = true;
   const left = remaining(item);
@@ -633,7 +781,7 @@ async function markPurchased() {
       let draft = null;
       if (canEdit() && dirty) {
         collectAdminEdits();
-        draft = { name: curList().name, meta: state.meta, registries: curList().registries, items: curList().items };
+        draft = { name: curList().name, text: curList().text, meta: state.meta, registries: curList().registries, items: curList().items };
       }
       state = data.state;
       if (isAdmin) {
@@ -641,13 +789,13 @@ async function markPurchased() {
         if (draft) {
           state.meta = draft.meta;
           const target = state.lists.find((l) => l.id === adminListId);
-          target.name = draft.name; target.registries = draft.registries; target.items = draft.items;
+          target.name = draft.name; target.text = draft.text; target.registries = draft.registries; target.items = draft.items;
         }
       }
     }
     closeBuy();
     render();
-    toast(`Thank you, ${name}! Marked as purchased.`);
+    toast((listText(curList()).thankYou || defaultText(curList().id).thankYou).replaceAll("{name}", name));
   } catch (err) {
     errorEl.textContent = err.message;
     errorEl.hidden = false;
@@ -864,10 +1012,20 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("itemModal").addEventListener("click", (e) => { if (e.target === $("itemModal")) $("itemModal").hidden = true; });
   $("itemSaveBtn").addEventListener("click", saveItemFromEditor);
 
-  ["metaListName", "metaTitle", "metaDue", "metaShower", "metaNote"].forEach((id) => {
+  ["metaListName", "metaTitle", "metaDue", "metaShower", "metaNote",
+   "textSubtitle", "textWelcome", "textShowerDetails", "textBuyInstructions",
+   "textThankYou", "textEmptyMessage", "textFooter"].forEach((id) => {
     $(id).addEventListener("input", markDirty);
   });
   $("registryEditors").addEventListener("input", markDirty);
+  $("imageEditors").addEventListener("change", (e) => {
+    const input = e.target.closest("[data-image-upload]");
+    if (input && input.files && input.files[0]) uploadImage(input.getAttribute("data-image-upload"), input.files[0]);
+  });
+  $("imageEditors").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-image-remove]");
+    if (btn) removeImage(btn.getAttribute("data-image-remove"));
+  });
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {

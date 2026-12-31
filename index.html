@@ -21,9 +21,15 @@
       <p class="eyebrow">🍯 A joint baby shower · Hundred Acre Wood</p>
       <button id="adminBtn" class="btn btn-ghost btn-small" type="button">Admin</button>
     </div>
-    <h1 id="siteTitle">Kevin &amp; Alexis's Baby Registry</h1>
-    <p id="siteDates" class="dates"></p>
-    <p id="siteNote" class="note"></p>
+    <div class="hero-row">
+      <div class="hero-text">
+        <h1 id="siteTitle">Kevin &amp; Alexis's Baby Registry</h1>
+        <p id="siteSubtitle" class="subtitle" hidden></p>
+        <p id="siteDates" class="dates"></p>
+        <p id="siteNote" class="note"></p>
+      </div>
+      <img id="heroImage" class="custom-hero" alt="" hidden>
+    </div>
     <p id="localBanner" class="local-banner" hidden>Local preview mode — changes are saved in this browser only. On Netlify, the shared list is used instead.</p>
     <nav id="listTabs" class="list-tabs" aria-label="Choose a list"></nav>
   </div>
@@ -65,10 +71,39 @@
         <textarea id="metaNote" rows="2" maxlength="500"></textarea>
       </label>
     </div>
+    <h3>Page text (your list)</h3>
+    <p class="admin-hint">Every guest-facing line for your list. Plain text only. Blank subtitle, shower details, or footer hides that line. Use {item} in the buy instructions and {name} in the thank-you — they fill in automatically.</p>
+    <div class="admin-grid">
+      <label>Subtitle under your name
+        <input id="textSubtitle" type="text" maxlength="160" placeholder="e.g. Alexis &amp; Kevin · welcoming our little one">
+      </label>
+      <label>Shower date / details line
+        <input id="textShowerDetails" type="text" maxlength="300" placeholder="Blank = show the shower + due dates above">
+      </label>
+      <label class="span-2">Welcome / intro message
+        <textarea id="textWelcome" rows="3" maxlength="800"></textarea>
+      </label>
+      <label class="span-2">Buy popup instructions
+        <textarea id="textBuyInstructions" rows="2" maxlength="400"></textarea>
+      </label>
+      <label>Thank-you after mark purchased
+        <input id="textThankYou" type="text" maxlength="240">
+      </label>
+      <label>Empty-list message
+        <input id="textEmptyMessage" type="text" maxlength="240">
+      </label>
+      <label class="span-2">Footer text
+        <textarea id="textFooter" rows="2" maxlength="500"></textarea>
+      </label>
+    </div>
+    <h3>Custom images (your list)</h3>
+    <p class="admin-hint">Upload your own character art for the artsy spots on your list. <strong>Transparent PNG works best</strong> (JPG/WebP also accepted), max 2 MB each. Uploads go live right away — no Save needed. No image = the built-in woodland art shows.</p>
+    <div id="imageEditors" class="image-editors"></div>
     <h3>Registry links</h3>
     <div id="registryEditors" class="admin-grid"></div>
   </section>
 
+  <div class="divider-wrap"><img id="dividerImage" class="custom-divider" alt="" hidden></div>
   <section aria-label="Registry items">
     <div class="list-head">
       <h2 class="section-title">Gift list</h2>
@@ -112,7 +147,8 @@
   </section>
 
   <footer class="site-footer">
-    <p>Thank you for celebrating with us! Open a link, find the item and buy it on that site — then mark it as purchased here and leave your name.</p>
+    <img id="footerImage" class="custom-footer" alt="" hidden>
+    <p id="footerText">Thank you for celebrating with us! Open a link, find the item and buy it on that site — then mark it as purchased here and leave your name.</p>
   </footer>
 </main>
 

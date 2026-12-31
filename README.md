@@ -56,7 +56,8 @@ site never wipes the list.
 - Each admin logs in with their own password (Admin button), lands on their
   own list, and sets **Your list name (big tab label)** at the top of the
   admin panel, then **Save changes**. Registry links, items, sync, and buyer
-  names are all per-list; the page title/dates/welcome note are shared.
+  names, page text, and custom images are all per-list. The page title and
+  shower/due dates are shared unless a list sets its own shower-details line.
 - Existing data from before the two-list update automatically became
   **List 1** — nothing was lost. List 2 starts empty for the second family
   to fill in (paste registry links, Save, Sync).
@@ -117,6 +118,33 @@ site never wipes the list.
   stores. **Manual add/edit remains the fallback** for anything sync misses,
   and prices/quantities only appear when the registry page exposes them.
 
+### Edit your page text
+In **Page text (your list)**, each admin can edit every guest-facing line for
+their own list: the subtitle under the name (e.g. the couple's names/date
+line), welcome/intro message, shower date/details line, buy-popup
+instructions, thank-you after marking purchased, empty-list message, and
+footer text. Plain text only; press **Save changes** to publish. A blank
+subtitle, shower-details line, or footer hides that line (blank shower
+details falls back to the shared shower + due dates). In the buy
+instructions, `{item}` fills in the gift name; in the thank-you, `{name}`
+fills in the buyer's name.
+
+### Add custom images (your character art)
+In **Custom images (your list)**, upload your own PNG artwork for four
+artsy spots on your list: the header hero beside the title, a small accent
+in your big tab, a divider above the gift list, and the footer. Each admin
+decorates only their own list/tab.
+
+- **Transparent PNG works best** so the character floats over the woodland
+  background. JPG and WebP are also accepted; max **2 MB** per image.
+- Recommended sizes: hero ~600×600px, tab accent ~200×200px, divider
+  ~1200×300px, footer ~400×400px. Images are contained automatically, so
+  they never overflow on phones.
+- Uploads and removals go live **immediately** (no Save needed) and are
+  stored in Netlify Blobs, not in this repo. Spots with no upload keep the
+  built-in woodland SVG art. No copyrighted artwork ships with this site —
+  every character image is supplied by the list admin.
+
 ### Edit the gift list
 - **+ Add item** / **Edit** / **Delete** on each card (admin only). Each item has
   a name, store, category, priority, quantity needed, optional price, an
@@ -144,7 +172,10 @@ on the server so an item can't be over-purchased.
 Serve the folder with any static server, e.g. `npx serve .` or
 `python3 -m http.server`, and open `http://localhost:…`. With no API available
 on localhost, the app runs in a local preview mode stored in your browser
-(admin passwords: `admin` = List 1, `admin2` = List 2). This fallback **only** activates on
+(admin passwords: `admin` = List 1, `admin2` = List 2). Page-text edits and
+custom-image uploads work there too — uploads are kept as data URLs in
+localStorage (same 2 MB limit), so keep them small or the browser may run
+out of preview storage. This fallback **only** activates on
 localhost/file URLs — never on the real site.
 
 ## Files
