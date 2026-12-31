@@ -14,7 +14,11 @@ const STORE_NAMES = {
 };
 const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 };
 const LOCAL_KEY = "private-registry-list-local-v1";
-const GROUP_KEY = "private-registry-list-group-by";
+// v2: default grouping changed from Site to Type of item (category).
+// Bumping the key means an old saved "site" default doesn't stick —
+// everyone starts on category grouping; the toggle still lets anyone
+// switch, and that new choice is remembered under the v2 key.
+const GROUP_KEY = "private-registry-list-group-by-v2";
 const TYPE_ORDER = [
   "Diapers & Wipes", "Feeding", "Clothing", "Nursery",
   "Gear/Strollers & Car Seats", "Bath & Health", "Toys & Books", "Other",
@@ -89,6 +93,9 @@ function canEdit() { return isAdmin && adminListId === currentListId; }
 let adminPassword = sessionStorage.getItem("registry-admin-password") || "";
 let localMode = false;     // true only on localhost/file when the API is unreachable
 let dirty = false;
+let saving = false;
+let lastSavedAt = null;
+let saveError = "";
 let editingItemId = null;  // null = adding
 let buyItemId = null;
 let editorsStale = true; // re-fill admin inputs only on load/save, never mid-edit
@@ -312,6 +319,9 @@ function renderTabs() {
 function switchList(listId) {
   if (!state || !state.lists.some((l) => l.id === listId)) return;
   if (listId === currentListId) return;
+  // Keep unsaved admin edits in memory so switching tabs and back
+  // doesn't revert the form to the last saved values.
+  if (canEdit()) collectAdminEdits();
   currentListId = listId;
   // Reset filters so the other family's list starts clean.
   $("searchInput").value = "";
@@ -513,6 +523,7 @@ async function uploadImage(slot, file) {
     toast("That file isn't a PNG, JPG, or WebP image. Transparent PNG works best.");
     return;
   }
+  const draft = snapshotAdminDraft();
   try {
     if (localMode) {
       const dataUrl = await new Promise((resolve, reject) => {
@@ -537,6 +548,7 @@ async function uploadImage(slot, file) {
       if (!res.ok) throw new Error(data.error || ("Upload failed (" + res.status + ")"));
       state = data.state;
     }
+    restoreAdminDraft(draft);
     editorsStale = true;
     render();
     toast("Image uploaded — it's live on your list.");
@@ -545,6 +557,7 @@ async function uploadImage(slot, file) {
   }
 }
 async function removeImage(slot) {
+  const draft = snapshotAdminDraft();
   try {
     if (localMode) {
       const full = localLoad();
@@ -556,6 +569,7 @@ async function removeImage(slot) {
       const data = await api(`/admin/image/${adminListId}/${slot}`, { method: "DELETE", admin: true });
       state = data.state;
     }
+    restoreAdminDraft(draft);
     editorsStale = true;
     render();
     toast("Image removed.");
@@ -565,13 +579,47 @@ async function removeImage(slot) {
 }
 function markDirty() {
   dirty = true;
+  saveError = "";
   updateSaveState();
 }
 function updateSaveState() {
   const el = $("saveState");
   if (!isAdmin) { el.textContent = ""; return; }
-  el.textContent = dirty ? "Unsaved changes — press Save changes" : "All changes saved";
-  el.className = "save-state" + (dirty ? " dirty" : "");
+  if (saving) {
+    el.textContent = "Saving…";
+    el.className = "save-state";
+  } else if (saveError) {
+    el.textContent = "⚠️ Save failed: " + saveError + " — your edits are still here, press Save changes to retry.";
+    el.className = "save-state error";
+  } else if (dirty) {
+    el.textContent = "Unsaved changes — press Save changes";
+    el.className = "save-state dirty";
+  } else if (lastSavedAt) {
+    el.textContent = "Saved ✓ " + lastSavedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + " — public list is updated";
+    el.className = "save-state saved";
+  } else {
+    el.textContent = "All changes saved";
+    el.className = "save-state";
+  }
+}
+// Snapshot unsaved admin edits so an action that replaces state from the
+// server (image upload/remove) can't wipe text/links/items the admin has
+// typed but not saved yet. Restored into the fresh state afterwards.
+function snapshotAdminDraft() {
+  if (!canEdit()) return null;
+  collectAdminEdits();
+  const list = curList();
+  return { name: list.name, text: list.text, registries: list.registries, items: list.items, dirty };
+}
+function restoreAdminDraft(draft) {
+  if (!draft) return;
+  const target = state.lists.find((l) => l.id === adminListId);
+  if (!target) return;
+  target.name = draft.name;
+  target.text = draft.text;
+  target.registries = draft.registries;
+  target.items = draft.items;
+  dirty = draft.dirty;
 }
 function collectAdminEdits() {
   const listName = $("metaListName").value.trim();
@@ -600,6 +648,7 @@ function collectAdminEdits() {
 }
 
 async function saveAdmin(options = {}) {
+  if (saving) return false; // one save at a time — overlapping saves race
   collectAdminEdits();
   const STORE_DOMAINS = { babylist: "babylist.com", amazon: "amazon.com", target: "target.com", walmart: "walmart.com" };
   for (const r of curList().registries) {
@@ -621,6 +670,12 @@ async function saveAdmin(options = {}) {
     listId: adminListId, name: curList().name, text: curList().text,
     registries: curList().registries, items: curList().items,
   };
+  saving = true;
+  saveError = "";
+  const btn = $("saveBtn");
+  btn.disabled = true;
+  btn.textContent = "Saving…";
+  updateSaveState();
   try {
     if (localMode) {
       const full = localLoad();
@@ -636,13 +691,24 @@ async function saveAdmin(options = {}) {
       state = data.state;
     }
     dirty = false;
+    lastSavedAt = new Date();
     editorsStale = true;
     render();
-    if (!options.quiet) toast("Saved — the public list is updated.");
+    if (!options.quiet) toast("Saved ✓ — the public list is updated.");
     return true;
   } catch (err) {
-    toast(err.message);
+    // Never swallow a failed save: keep the edits in the form, mark the
+    // save state as failed (persistent, not just a toast), and say so.
+    saveError = err.message;
+    dirty = true;
+    updateSaveState();
+    toast("Save failed: " + err.message);
     return false;
+  } finally {
+    saving = false;
+    btn.disabled = false;
+    btn.textContent = "Save changes";
+    updateSaveState();
   }
 }
 

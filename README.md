@@ -89,7 +89,8 @@ site never wipes the list.
    link when the page exposes them), auto-categorizes them by type
    (Diapers & Wipes, Feeding, Clothing, Nursery, Gear/Strollers & Car Seats,
    Bath & Health, Toys & Books, Other), and merges them into the list.
-   Guests can then **Group by Site** or **Group by Type of item**.
+   Items are grouped by **Type of item** (category) by default; guests can
+   switch the **Group by** toggle to Site or no grouping.
 3. Re-sync any time you add things to a store registry. Re-syncing replaces
    that store's synced items but always preserves manual items, purchases,
    buyer names, and any category you set by hand. The admin panel shows each
@@ -161,7 +162,10 @@ decorates only their own list/tab.
   **Synced** in admin view; editing a synced item's name or category makes
   it stick across re-syncs, other synced fields refresh from the store.
 - Nothing goes public until you press **Save changes**. The header shows
-  "Unsaved changes" until you do.
+  "Unsaved changes" until you do, then "Saved ✓" with the time. If a save
+  fails, the header says so and your edits stay in the form to retry.
+  (Custom images are the exception: uploads go live immediately, and
+  uploading never wipes unsaved text edits.)
 - Buyer names appear on each item card in admin view only, with a **Remove**
   button per purchase.
 - **Log out** when you're done, especially on a shared computer. The password

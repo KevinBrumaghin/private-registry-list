@@ -116,6 +116,8 @@ input, select, textarea {
 .admin-actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
 .save-state { color: var(--muted); font-size: 14px; }
 .save-state.dirty { color: var(--danger); font-weight: 700; }
+.save-state.saved { color: #2e7d32; font-weight: 700; }
+.save-state.error { color: var(--danger); font-weight: 700; }
 .admin-hint { color: var(--muted); font-size: 14px; }
 .admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 14px; }
 .admin-grid .span-2 { grid-column: span 2; }

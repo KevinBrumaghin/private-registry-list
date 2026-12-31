@@ -198,11 +198,21 @@ function json(body, status = 200) {
 
 let storeOverride = null;
 export function _setStoreForTests(store) { storeOverride = store; }
-function blobStore() { return storeOverride || getStore(STORE_NAME); }
+// Strong consistency is REQUIRED here: every route does read-modify-write
+// on state.json (admin save, image upload, purchase, sync). Netlify Blobs
+// is eventually consistent by default — updates can take up to ~60s to
+// propagate — so a default read right after a write returns the PREVIOUS
+// state, and the next save then writes that stale copy back, silently
+// reverting the change before it (uploaded image metadata vanished on
+// Save; page text reverted on the following save). Strong reads make
+// each read see the latest write.
+function blobStore() {
+  return storeOverride || getStore({ name: STORE_NAME, consistency: "strong" });
+}
 
 async function loadState() {
   const store = blobStore();
-  const existing = await store.get(STATE_KEY, { type: "json" });
+  const existing = await store.get(STATE_KEY, { type: "json", consistency: "strong" });
   if (existing && (Array.isArray(existing.items) || Array.isArray(existing.lists))) {
     const migrated = migrateState(existing);
     if (existing.version !== 2 || !Array.isArray(existing.lists)) {
@@ -489,7 +499,7 @@ export default async (req) => {
       const list = state.lists.find((l) => l.id === listId);
       const meta = list && list.images && list.images[slot];
       if (!meta) return json({ error: "No image uploaded for that spot." }, 404);
-      const bytes = await blobStore().get(`images/${listId}/${slot}`, { type: "arrayBuffer" });
+      const bytes = await blobStore().get(`images/${listId}/${slot}`, { type: "arrayBuffer", consistency: "strong" });
       if (!bytes) return json({ error: "Image not found." }, 404);
       return new Response(bytes, {
         status: 200,
