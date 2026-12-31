@@ -137,21 +137,23 @@ instructions, `{item}` fills in the gift name; in the thank-you, `{name}`
 fills in the buyer's name.
 
 ### Add custom images (your character art)
-In **Custom images (your list)**, upload your own PNG artwork for four
-artsy spots on your list: the header hero beside the title, a small accent
-in your big tab, a divider above the gift list, and the footer. Each admin
-decorates only their own list/tab.
+In **Custom images (your list)**, upload your own PNG artwork for your
+list: the header hero beside the title, the browser tab icon (the little
+picture in the browser tab), a divider above the gift list, and the
+footer. Each admin decorates only their own list. The big name tabs show
+name + small text only.
 
 - **Transparent PNG works best** so the character floats over the woodland
   background. JPG and WebP are also accepted; max **2 MB** per image.
-- Recommended sizes: hero ~600×600px, tab image ~400×400px, divider
+- Recommended sizes: hero ~600×600px, browser tab icon ~400×400px, divider
   ~1200×300px, footer ~400×400px. Images are contained automatically, so
   they never overflow on phones.
-- **Tab image:** List 1's big tab shows the Hundred Acre Wood sign
+- **Browser tab icon:** the Hundred Acre Wood sign
   (`assets/hundred-acre-wood-sign.svg`, supplied by Kevin, white background
-  removed) by default. Uploading a tab image replaces it; removing the
-  upload brings the sign back. List 2's tab has no default image until its
-  admin uploads one.
+  removed) is the default favicon for both lists. Each admin can upload
+  their own icon for their list — the browser tab icon switches to match
+  whichever list a visitor is viewing; removing the upload brings the
+  sign back.
 - Uploads and removals go live **immediately** (no Save needed) and are
   stored in Netlify Blobs, not in this repo. Other spots with no upload keep
   the built-in woodland SVG art.

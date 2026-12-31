@@ -40,7 +40,7 @@ function canonicalCategory(category) {
 }
 const IMAGE_SLOTS = [
   { id: "hero", label: "Header hero (beside the title)", tip: "Square-ish, ~600×600px or bigger" },
-  { id: "tab", label: "Tab image (in your big tab)", tip: "Square-ish, ~400×400px" },
+  { id: "tab", label: "Browser tab icon (the little picture in the browser tab)", tip: "Square-ish, ~400×400px" },
   { id: "divider", label: "Section divider (above the gift list)", tip: "Wide, ~1200×300px" },
   { id: "footer", label: "Footer (bottom of the page)", tip: "Square-ish, ~400×400px" },
 ];
@@ -70,12 +70,32 @@ function imageSrc(list, slot) {
   if (meta.dataUrl) return meta.dataUrl; // localhost preview uploads
   return `/api/image/${list.id}/${slot}?v=${meta.version || meta.updatedAt || ""}`;
 }
-// Kevin's Hundred Acre Wood sign is List 1's default tab image until its
-// admin uploads their own; removing an upload brings the sign back.
-// List 2 has no default — its tab shows no image until its admin uploads.
-const DEFAULT_TAB_IMAGE = "assets/hundred-acre-wood-sign.svg";
-function tabImageSrc(list) {
-  return imageSrc(list, "tab") || (list.id === "list1" ? DEFAULT_TAB_IMAGE : "");
+// Kevin's Hundred Acre Wood sign is the default BROWSER TAB icon
+// (favicon) for both lists until a list's admin uploads their own icon
+// for that list; removing an upload brings the sign back. The big name
+// tabs show name + small text only — no image.
+const DEFAULT_FAVICON = "assets/hundred-acre-wood-sign.svg";
+function faviconSrc(list) {
+  return imageSrc(list, "tab") || DEFAULT_FAVICON;
+}
+function updateFavicon() {
+  const list = curList();
+  const src = faviconSrc(list);
+  const meta = list.images && list.images.tab;
+  const type = meta && meta.contentType ? meta.contentType : "image/svg+xml";
+  for (const [id, rel] of [["favicon", "icon"], ["appleTouchIcon", "apple-touch-icon"]]) {
+    let link = document.getElementById(id);
+    if (link && link.getAttribute("href") === src) continue;
+    // Replace the element (not just href) so browsers reliably pick up
+    // the new icon when switching lists or uploading/removing one.
+    const next = document.createElement("link");
+    next.id = id;
+    next.rel = rel;
+    if (rel === "icon") next.type = type;
+    next.href = src;
+    if (link) link.replaceWith(next);
+    else document.head.appendChild(next);
+  }
 }
 const LOCAL_ADMIN_PASSWORDS = { admin: "list1", admin2: "list2" }; // localhost/file preview ONLY
 
@@ -281,6 +301,7 @@ function render() {
   if (!state) return;
   const text = listText(curList());
   document.title = text.pageTitle || curList().name || "Baby Registry";
+  updateFavicon();
   $("siteTitle").textContent = text.pageTitle || curList().name || "Baby Registry";
   const subtitleEl = $("siteSubtitle");
   subtitleEl.textContent = text.subtitle || "";
@@ -318,7 +339,6 @@ function renderTabs() {
   el.innerHTML = state.lists.map((list) => `
     <button type="button" class="list-tab${list.id === currentListId ? " active" : ""}"
       data-list-tab="${esc(list.id)}" aria-pressed="${list.id === currentListId}">
-      ${tabImageSrc(list) ? `<img class="list-tab-image" src="${esc(tabImageSrc(list))}" alt="">` : ""}
       <span class="list-tab-name">${esc(list.name)}</span>
       ${listText(list).tabSubtext ? `<span class="list-tab-sub">${esc(listText(list).tabSubtext)}</span>` : ""}
     </button>`).join("");
@@ -507,13 +527,13 @@ function renderImageEditors() {
   el.innerHTML = IMAGE_SLOTS.map((slot) => {
     const custom = imageSrc(curList(), slot.id);
     const isTab = slot.id === "tab";
-    // Preview shows what's actually on the page: the upload if there is
-    // one, otherwise List 1's default sign on the tab slot.
-    const src = isTab ? tabImageSrc(curList()) : custom;
-    const note = isTab && curList().id === "list1"
+    // Preview shows what's actually in use: the upload if there is one,
+    // otherwise the default sign as the browser tab icon.
+    const src = isTab ? faviconSrc(curList()) : custom;
+    const note = isTab
       ? (custom
-        ? "Your uploaded image is showing in your big tab. Remove it to go back to the default Hundred Acre Wood sign."
-        : "Default Hundred Acre Wood sign shown until you upload your own.")
+        ? "Your uploaded icon shows in the browser tab when visitors view your list. Remove it to go back to the default Hundred Acre Wood sign."
+        : "Default Hundred Acre Wood sign shows in the browser tab until you upload your own icon.")
       : `${slot.tip}. Transparent PNG works best, max 2 MB.`;
     return `<div class="image-editor">
       <div class="image-editor-preview">${src
@@ -567,7 +587,9 @@ async function uploadImage(slot, file) {
     restoreAdminDraft(draft);
     editorsStale = true;
     render();
-    toast("Image uploaded — it's live on your list.");
+    toast(slot === "tab"
+      ? "Browser tab icon uploaded — it's live for your list."
+      : "Image uploaded — it's live on your list.");
   } catch (err) {
     toast(err.message);
   }
@@ -588,8 +610,8 @@ async function removeImage(slot) {
     restoreAdminDraft(draft);
     editorsStale = true;
     render();
-    toast(slot === "tab" && adminListId === "list1"
-      ? "Image removed — the default Hundred Acre Wood sign is back on your tab."
+    toast(slot === "tab"
+      ? "Icon removed — the default Hundred Acre Wood sign is back in the browser tab."
       : "Image removed.");
   } catch (err) {
     toast(err.message);
